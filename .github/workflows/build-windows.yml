@@ -38,10 +38,12 @@ jobs:
       - name: Download OBS Studio SDK & Qt6 prebuilt dependencies
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force .deps | Out-Null
           $depsUrl = "https://github.com/obsproject/obs-deps/releases/download/$($env:OBS_DEPS_VERSION)/windows-deps-$($env:OBS_DEPS_VERSION)-x64.zip"
           $qt6Url  = "https://github.com/obsproject/obs-deps/releases/download/$($env:OBS_DEPS_VERSION)/windows-deps-qt6-$($env:OBS_DEPS_VERSION)-x64.zip"
-          $obsUrl  = "https://github.com/obsproject/obs-studio/releases/download/$($env:OBS_VERSION)/OBS-Studio-$($env:OBS_VERSION)-Windows-SDK-x64.zip"
+          $obsBinUrl = "https://github.com/obsproject/obs-studio/releases/download/$($env:OBS_VERSION)/OBS-Studio-$($env:OBS_VERSION)-Windows.zip"
+          $obsSrcUrl = "https://github.com/obsproject/obs-studio/archive/refs/tags/$($env:OBS_VERSION).zip"
 
           Write-Host "Downloading obs-deps..."
           Invoke-WebRequest -Uri $depsUrl -OutFile .deps/obs-deps.zip
@@ -51,9 +53,80 @@ jobs:
           Invoke-WebRequest -Uri $qt6Url -OutFile .deps/obs-deps-qt6.zip
           Expand-Archive -Path .deps/obs-deps-qt6.zip -DestinationPath .deps/obs-deps-qt6-x64 -Force
 
-          Write-Host "Downloading OBS Studio SDK..."
-          Invoke-WebRequest -Uri $obsUrl -OutFile .deps/obs-studio-sdk.zip
-          Expand-Archive -Path .deps/obs-studio-sdk.zip -DestinationPath .deps/obs-studio-x64 -Force
+          Write-Host "Downloading OBS Studio $($env:OBS_VERSION) Windows binaries..."
+          Invoke-WebRequest -Uri $obsBinUrl -OutFile .deps/obs-bin.zip
+          Expand-Archive -Path .deps/obs-bin.zip -DestinationPath .deps/obs-bin -Force
+
+          Write-Host "Downloading OBS Studio $($env:OBS_VERSION) source headers..."
+          Invoke-WebRequest -Uri $obsSrcUrl -OutFile .deps/obs-src.zip
+          Expand-Archive -Path .deps/obs-src.zip -DestinationPath .deps/obs-src -Force
+
+          $sdkRoot = ".deps/obs-studio-x64"
+          $incDir  = "$sdkRoot/include"
+          $libDir  = "$sdkRoot/lib"
+          New-Item -ItemType Directory -Force $incDir, $libDir, "$libDir/cmake/libobs", "$libDir/cmake/obs-frontend-api" | Out-Null
+
+          $srcRoot = ".deps/obs-src/obs-studio-$($env:OBS_VERSION)"
+          Copy-Item -Path "$srcRoot/libobs/*" -Destination $incDir -Recurse -Force
+          if (Test-Path "$srcRoot/frontend/api/obs-frontend-api.h") {
+            Copy-Item -Path "$srcRoot/frontend/api/obs-frontend-api.h" -Destination $incDir -Force
+          } elseif (Test-Path "$srcRoot/UI/obs-frontend-api/obs-frontend-api.h") {
+            Copy-Item -Path "$srcRoot/UI/obs-frontend-api/obs-frontend-api.h" -Destination $incDir -Force
+          }
+
+          @"
+          #pragma once
+          #ifndef ON
+          #define ON 1
+          #endif
+          #ifndef OFF
+          #define OFF 0
+          #endif
+          #define OBS_VERSION "$($env:OBS_VERSION)"
+          #define OBS_DATA_PATH "../../data"
+          #define OBS_INSTALL_PREFIX ""
+          #define OBS_PLUGIN_DESTINATION "obs-plugins/64bit"
+          #define OBS_RELATIVE_PREFIX "../../"
+          #define OBS_RELEASE_CANDIDATE 0
+          #define OBS_BETA 0
+          "@ | Set-Content -Path "$incDir/obsconfig.h" -Encoding UTF8
+
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath  = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $msvcBin = Get-ChildItem "$vsPath\VC\Tools\MSVC\*\bin\Hostx64\x64" | Sort-Object FullName -Descending | Select-Object -First 1
+          $dumpbin = Join-Path $msvcBin.FullName "dumpbin.exe"
+          $libExe  = Join-Path $msvcBin.FullName "lib.exe"
+
+          foreach ($dllName in @("obs", "obs-frontend-api")) {
+            $dllPath = ".deps/obs-bin/bin/64bit/$dllName.dll"
+            $defPath = "$libDir/$dllName.def"
+            $libPath = "$libDir/$dllName.lib"
+            $exports = & $dumpbin /exports $dllPath | ForEach-Object {
+              if ($_ -match '^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+([^\s=]+)') { $matches[1] }
+            }
+            @("LIBRARY $dllName.dll", "EXPORTS") + $exports | Set-Content -Path $defPath -Encoding ASCII
+            & $libExe /nologo /def:$defPath /machine:x64 /out:$libPath
+          }
+
+          @'
+          if(NOT TARGET OBS::libobs)
+            add_library(OBS::libobs UNKNOWN IMPORTED)
+            set_target_properties(OBS::libobs PROPERTIES
+              IMPORTED_LOCATION "${CMAKE_CURRENT_LIST_DIR}/../../../lib/obs.lib"
+              INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/../../../include"
+            )
+          endif()
+          '@ | Set-Content -Path "$libDir/cmake/libobs/libobsConfig.cmake" -Encoding UTF8
+
+          @'
+          if(NOT TARGET OBS::obs-frontend-api)
+            add_library(OBS::obs-frontend-api UNKNOWN IMPORTED)
+            set_target_properties(OBS::obs-frontend-api PROPERTIES
+              IMPORTED_LOCATION "${CMAKE_CURRENT_LIST_DIR}/../../../lib/obs-frontend-api.lib"
+              INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/../../../include"
+            )
+          endif()
+          '@ | Set-Content -Path "$libDir/cmake/obs-frontend-api/obs-frontend-apiConfig.cmake" -Encoding UTF8
 
       - name: Configure Plugin
         run: cmake --preset windows-x64
