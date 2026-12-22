@@ -111,7 +111,9 @@ private:
     void handleFrontendEventOnMainThread(int event);
     void handleTitleBarMediaEndedOnMainThread();
     void disconnectTitleBarMediaEndedSignal();
-    void hideTitleBarItemsInScene(const std::string &sceneName);
+    void hideTitleBarItems(const std::string &sceneName,
+                           const std::string &videoSourceName,
+                           const std::string &textSourceName);
 
     void executeAction(const SwitchAction &action);
     void executeSceneProgram(const SwitchAction &action);
@@ -130,6 +132,8 @@ private:
     std::atomic<bool> suppressObsEvents_{false};
     obs_weak_source *titleBarWeakSource_ = nullptr;
     std::string titleBarActiveSceneName_;
+    std::string titleBarActiveVideoSourceName_;
+    std::string titleBarActiveTextSourceName_;
 };
 
 } // namespace obs_switcher

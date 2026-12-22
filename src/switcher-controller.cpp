@@ -105,8 +105,80 @@ void onTitleBarMediaEnded(void *privateData, calldata_t *)
     }
 }
 
-constexpr const char *kTitleBarVideoSourceName = "OBS_Switcher_TitleBar_Video";
-constexpr const char *kTitleBarTextSourceName = "OBS_Switcher_TitleBar_Text";
+std::string titleBarBaseName(const obs_switcher::SwitcherConfig &cfg, int index)
+{
+    const auto &slot = cfg.titleBars[static_cast<size_t>(index)];
+    std::string base = !slot.label.empty() ? slot.label : slot.id;
+    if (base.empty()) {
+        base = "Slot " + std::to_string(index + 1);
+    }
+
+    int duplicateCount = 0;
+    for (size_t i = 0; i < cfg.titleBars.size(); ++i) {
+        const auto &other = cfg.titleBars[i];
+        std::string otherBase = !other.label.empty() ? other.label : other.id;
+        if (otherBase.empty()) {
+            otherBase = "Slot " + std::to_string(i + 1);
+        }
+        if (otherBase == base) {
+            ++duplicateCount;
+        }
+    }
+    if (duplicateCount > 1) {
+        base += " (" + std::to_string(index + 1) + ")";
+    }
+    return base;
+}
+
+std::string titleBarVideoSourceName(const obs_switcher::SwitcherConfig &cfg, int index)
+{
+    return "TitleBar - " + titleBarBaseName(cfg, index);
+}
+
+std::string titleBarTextSourceName(const obs_switcher::SwitcherConfig &cfg, int index)
+{
+    return "TitleBar Text - " + titleBarBaseName(cfg, index);
+}
+
+// Returns the live Program scene currently rendered on output channel 0.
+// In Studio Mode with "Duplicate Scene" enabled, this is the live duplicate
+// scene rather than the original scene returned by obs_frontend_get_current_scene().
+ObsSourcePtr resolveLiveProgramSceneSource()
+{
+    ObsSourcePtr out0(obs_get_output_source(0));
+    if (!out0) {
+        return nullptr;
+    }
+    if (obs_scene_from_source(out0.get())) {
+        return out0;
+    }
+    ObsSourcePtr livePgm(obs_transition_get_active_source(out0.get()));
+    if (livePgm && obs_scene_from_source(livePgm.get())) {
+        return livePgm;
+    }
+    return nullptr;
+}
+
+void copySceneItemTransform(obs_sceneitem_t *srcItem, obs_sceneitem_t *dstItem)
+{
+    if (!srcItem || !dstItem) {
+        return;
+    }
+    struct vec2 pos = {};
+    struct vec2 scale = {};
+    struct vec2 bounds = {};
+    obs_sceneitem_get_pos(srcItem, &pos);
+    obs_sceneitem_get_scale(srcItem, &scale);
+    obs_sceneitem_get_bounds(srcItem, &bounds);
+
+    obs_sceneitem_set_alignment(dstItem, obs_sceneitem_get_alignment(srcItem));
+    obs_sceneitem_set_pos(dstItem, &pos);
+    obs_sceneitem_set_rot(dstItem, obs_sceneitem_get_rot(srcItem));
+    obs_sceneitem_set_scale(dstItem, &scale);
+    obs_sceneitem_set_bounds_type(dstItem, obs_sceneitem_get_bounds_type(srcItem));
+    obs_sceneitem_set_bounds_alignment(dstItem, obs_sceneitem_get_bounds_alignment(srcItem));
+    obs_sceneitem_set_bounds(dstItem, &bounds);
+}
 
 const char *titleBarPositionToString(obs_switcher::TitleBarPosition pos)
 {
@@ -712,14 +784,37 @@ void SwitcherController::setOverlayVisible(int index, bool visible)
         return;
     }
 
+    bool applied = false;
     obs_sceneitem_t *item = obs_scene_find_source_recursive(scene, slot.sourceName.c_str());
-    if (!item) {
+    if (item) {
+        obs_sceneitem_set_visible(item, visible);
+        applied = true;
+    }
+
+    // In Studio Mode ("Duplicate Scene" ON), also update the live Program scene on output channel 0
+    // when this overlay targets the active Program scene (or the currently live scene by name).
+    ObsSourcePtr liveSceneSource = resolveLiveProgramSceneSource();
+    if (liveSceneSource) {
+        obs_scene_t *liveScene = obs_scene_from_source(liveSceneSource.get());
+        const char *liveName = obs_source_get_name(liveSceneSource.get());
+        const bool targetsLive =
+            slot.sceneName.empty() || (liveName && slot.sceneName == liveName);
+        if (liveScene && liveScene != scene && targetsLive) {
+            obs_sceneitem_t *liveItem =
+                obs_scene_find_source_recursive(liveScene, slot.sourceName.c_str());
+            if (liveItem) {
+                obs_sceneitem_set_visible(liveItem, visible);
+                applied = true;
+            }
+        }
+    }
+
+    if (!applied) {
         blog(LOG_WARNING, "[obs-camera-switcher] Overlay source '%s' not found in scene",
              slot.sourceName.c_str());
         return;
     }
 
-    obs_sceneitem_set_visible(item, visible);
     machine_.setOverlayActive(index, visible);
     emit stateChanged(machine_.state());
 }
@@ -730,22 +825,36 @@ void SwitcherController::clearAllOverlays()
         return;
     }
 
+    ObsSourcePtr liveSceneSource = resolveLiveProgramSceneSource();
+    obs_scene_t *liveScene =
+        liveSceneSource ? obs_scene_from_source(liveSceneSource.get()) : nullptr;
+    const char *liveName = liveSceneSource ? obs_source_get_name(liveSceneSource.get()) : nullptr;
+
     const SwitcherConfig &cfg = machine_.config();
     for (const auto &slot : cfg.overlays) {
         if (slot.sourceName.empty()) {
             continue;
         }
+        obs_scene_t *scene = nullptr;
         ObsSourcePtr sceneSource = resolveOverlaySceneSource(slot, cfg);
-        if (!sceneSource) {
-            continue;
+        if (sceneSource) {
+            scene = obs_scene_from_source(sceneSource.get());
+            if (scene) {
+                obs_sceneitem_t *item =
+                    obs_scene_find_source_recursive(scene, slot.sourceName.c_str());
+                if (item) {
+                    obs_sceneitem_set_visible(item, false);
+                }
+            }
         }
-        obs_scene_t *scene = obs_scene_from_source(sceneSource.get());
-        if (!scene) {
-            continue;
-        }
-        obs_sceneitem_t *item = obs_scene_find_source_recursive(scene, slot.sourceName.c_str());
-        if (item) {
-            obs_sceneitem_set_visible(item, false);
+        const bool targetsLive =
+            slot.sceneName.empty() || (liveName && slot.sceneName == liveName);
+        if (liveScene && liveScene != scene && targetsLive) {
+            obs_sceneitem_t *liveItem =
+                obs_scene_find_source_recursive(liveScene, slot.sourceName.c_str());
+            if (liveItem) {
+                obs_sceneitem_set_visible(liveItem, false);
+            }
         }
     }
 
@@ -793,8 +902,20 @@ void SwitcherController::playTitleBar(int index)
 
     const char *sceneNameCStr = obs_source_get_name(sceneSource.get());
     const std::string resolvedSceneName = sceneNameCStr ? sceneNameCStr : "";
-    if (!titleBarActiveSceneName_.empty() && titleBarActiveSceneName_ != resolvedSceneName) {
-        hideTitleBarItemsInScene(titleBarActiveSceneName_);
+    const std::string videoSourceName = titleBarVideoSourceName(cfg, index);
+    const std::string textSourceName = titleBarTextSourceName(cfg, index);
+
+    // Stop and hide any previously active Title Bar slot before starting this one.
+    if (!titleBarActiveVideoSourceName_.empty() &&
+        (titleBarActiveVideoSourceName_ != videoSourceName ||
+         titleBarActiveSceneName_ != resolvedSceneName)) {
+        disconnectTitleBarMediaEndedSignal();
+        hideTitleBarItems(titleBarActiveSceneName_, titleBarActiveVideoSourceName_,
+                          titleBarActiveTextSourceName_);
+        ObsSourcePtr prevVideoSrc(obs_get_source_by_name(titleBarActiveVideoSourceName_.c_str()));
+        if (prevVideoSrc) {
+            obs_source_media_stop(prevVideoSrc.get());
+        }
     }
 
     // Borrowed pointer: valid while sceneSource is alive; do not call obs_scene_release.
@@ -802,6 +923,11 @@ void SwitcherController::playTitleBar(int index)
     if (!scene) {
         return;
     }
+
+    ObsSourcePtr liveSceneSource = resolveLiveProgramSceneSource();
+    obs_scene_t *liveScene =
+        liveSceneSource ? obs_scene_from_source(liveSceneSource.get()) : nullptr;
+    const bool hasSeparateLiveScene = (liveScene != nullptr && liveScene != scene);
 
     struct obs_video_info ovi = {};
     float baseW = 1920.0f;
@@ -822,52 +948,71 @@ void SwitcherController::playTitleBar(int index)
     obs_data_set_bool(videoSettings.get(), "clear_on_media_end", !slot.loop);
     obs_data_set_bool(videoSettings.get(), "close_when_inactive", true);
 
-    ObsSourcePtr videoSrc(obs_get_source_by_name(kTitleBarVideoSourceName));
+    ObsSourcePtr videoSrc(obs_get_source_by_name(videoSourceName.c_str()));
     if (videoSrc) {
         obs_source_update(videoSrc.get(), videoSettings.get());
     } else {
-        videoSrc.reset(obs_source_create("ffmpeg_source", kTitleBarVideoSourceName,
+        videoSrc.reset(obs_source_create("ffmpeg_source", videoSourceName.c_str(),
                                          videoSettings.get(), nullptr));
     }
     if (!videoSrc) {
-        blog(LOG_WARNING, "[obs-camera-switcher] Failed to create ffmpeg_source for Title Bar");
+        blog(LOG_WARNING, "[obs-camera-switcher] Failed to create ffmpeg_source '%s'",
+             videoSourceName.c_str());
         return;
     }
 
     // Borrowed pointer: do not release.
-    obs_sceneitem_t *videoItem = obs_scene_find_source(scene, kTitleBarVideoSourceName);
-    if (!videoItem) {
+    obs_sceneitem_t *videoItem = obs_scene_find_source(scene, videoSourceName.c_str());
+    const bool isNewVideoItem = (videoItem == nullptr);
+    if (isNewVideoItem) {
         videoItem = obs_scene_add(scene, videoSrc.get());
     }
     if (!videoItem) {
         return;
     }
 
-    struct vec2 videoPos = {0.0f, 0.0f};
-    struct vec2 videoBounds = {baseW, baseH};
-    switch (slot.position) {
-    case TitleBarPosition::Fullscreen:
-        videoPos = {0.0f, 0.0f};
-        videoBounds = {baseW, baseH};
-        break;
-    case TitleBarPosition::TopBar:
-        videoPos = {0.0f, baseH * 0.02f};
-        videoBounds = {baseW, baseH * 0.20f};
-        break;
-    case TitleBarPosition::LowerThird:
-    default:
-        videoPos = {0.0f, baseH * 0.74f};
-        videoBounds = {baseW, baseH * 0.24f};
-        break;
-    }
+    // Only apply the default position/bounds preset on newly added items so
+    // user-customized transforms in OBS are preserved across triggers.
+    if (isNewVideoItem) {
+        struct vec2 videoPos = {0.0f, 0.0f};
+        struct vec2 videoBounds = {baseW, baseH};
+        switch (slot.position) {
+        case TitleBarPosition::Fullscreen:
+            videoPos = {0.0f, 0.0f};
+            videoBounds = {baseW, baseH};
+            break;
+        case TitleBarPosition::TopBar:
+            videoPos = {0.0f, baseH * 0.02f};
+            videoBounds = {baseW, baseH * 0.20f};
+            break;
+        case TitleBarPosition::LowerThird:
+        default:
+            videoPos = {0.0f, baseH * 0.74f};
+            videoBounds = {baseW, baseH * 0.24f};
+            break;
+        }
 
-    obs_sceneitem_set_alignment(videoItem, OBS_ALIGN_TOP | OBS_ALIGN_LEFT);
-    obs_sceneitem_set_pos(videoItem, &videoPos);
-    obs_sceneitem_set_bounds_type(videoItem, OBS_BOUNDS_SCALE_INNER);
-    obs_sceneitem_set_bounds_alignment(videoItem, OBS_ALIGN_CENTER);
-    obs_sceneitem_set_bounds(videoItem, &videoBounds);
-    obs_sceneitem_set_order(videoItem, OBS_ORDER_MOVE_TOP);
+        obs_sceneitem_set_alignment(videoItem, OBS_ALIGN_TOP | OBS_ALIGN_LEFT);
+        obs_sceneitem_set_pos(videoItem, &videoPos);
+        obs_sceneitem_set_bounds_type(videoItem, OBS_BOUNDS_SCALE_INNER);
+        obs_sceneitem_set_bounds_alignment(videoItem, OBS_ALIGN_CENTER);
+        obs_sceneitem_set_bounds(videoItem, &videoBounds);
+        obs_sceneitem_set_order(videoItem, OBS_ORDER_MOVE_TOP);
+    }
     obs_sceneitem_set_visible(videoItem, true);
+
+    // Sync to Studio Mode's live duplicated Program scene so it appears immediately on-air.
+    if (hasSeparateLiveScene) {
+        obs_sceneitem_t *liveVideoItem = obs_scene_find_source(liveScene, videoSourceName.c_str());
+        if (!liveVideoItem) {
+            liveVideoItem = obs_scene_add(liveScene, videoSrc.get());
+        }
+        if (liveVideoItem) {
+            copySceneItemTransform(videoItem, liveVideoItem);
+            obs_sceneitem_set_order(liveVideoItem, OBS_ORDER_MOVE_TOP);
+            obs_sceneitem_set_visible(liveVideoItem, true);
+        }
+    }
 
     disconnectTitleBarMediaEndedSignal();
     signal_handler_t *sh = obs_source_get_signal_handler(videoSrc.get());
@@ -897,56 +1042,81 @@ void SwitcherController::playTitleBar(int index)
             obs_data_set_string(textSettings.get(), "align", "center");
             obs_data_set_string(textSettings.get(), "valign", "center");
 
-            ObsSourcePtr textSrc(obs_get_source_by_name(kTitleBarTextSourceName));
+            ObsSourcePtr textSrc(obs_get_source_by_name(textSourceName.c_str()));
             if (textSrc) {
                 obs_source_update(textSrc.get(), textSettings.get());
             } else {
-                textSrc.reset(obs_source_create("text_gdiplus_v3", kTitleBarTextSourceName,
+                textSrc.reset(obs_source_create("text_gdiplus_v3", textSourceName.c_str(),
                                                 textSettings.get(), nullptr));
                 if (!textSrc) {
-                    textSrc.reset(obs_source_create("text_gdiplus_v2", kTitleBarTextSourceName,
+                    textSrc.reset(obs_source_create("text_gdiplus_v2", textSourceName.c_str(),
                                                     textSettings.get(), nullptr));
                 }
                 if (!textSrc) {
-                    textSrc.reset(obs_source_create("text_gdiplus", kTitleBarTextSourceName,
+                    textSrc.reset(obs_source_create("text_gdiplus", textSourceName.c_str(),
                                                     textSettings.get(), nullptr));
                 }
             }
 
             if (textSrc) {
-                obs_sceneitem_t *textItem = obs_scene_find_source(scene, kTitleBarTextSourceName);
-                if (!textItem) {
+                obs_sceneitem_t *textItem = obs_scene_find_source(scene, textSourceName.c_str());
+                const bool isNewTextItem = (textItem == nullptr);
+                if (isNewTextItem) {
                     textItem = obs_scene_add(scene, textSrc.get());
                 }
                 if (textItem) {
-                    struct vec2 textPos = {baseW * 0.05f, baseH * 0.78f};
-                    struct vec2 textBounds = {baseW * 0.90f, baseH * 0.16f};
-                    if (slot.position == TitleBarPosition::TopBar) {
-                        textPos = {baseW * 0.05f, baseH * 0.05f};
-                        textBounds = {baseW * 0.90f, baseH * 0.14f};
-                    } else if (slot.position == TitleBarPosition::Fullscreen) {
-                        textPos = {baseW * 0.05f, baseH * 0.80f};
-                        textBounds = {baseW * 0.90f, baseH * 0.14f};
-                    }
+                    if (isNewTextItem) {
+                        struct vec2 textPos = {baseW * 0.05f, baseH * 0.78f};
+                        struct vec2 textBounds = {baseW * 0.90f, baseH * 0.16f};
+                        if (slot.position == TitleBarPosition::TopBar) {
+                            textPos = {baseW * 0.05f, baseH * 0.05f};
+                            textBounds = {baseW * 0.90f, baseH * 0.14f};
+                        } else if (slot.position == TitleBarPosition::Fullscreen) {
+                            textPos = {baseW * 0.05f, baseH * 0.80f};
+                            textBounds = {baseW * 0.90f, baseH * 0.14f};
+                        }
 
-                    obs_sceneitem_set_alignment(textItem, OBS_ALIGN_TOP | OBS_ALIGN_LEFT);
-                    obs_sceneitem_set_pos(textItem, &textPos);
-                    obs_sceneitem_set_bounds_type(textItem, OBS_BOUNDS_SCALE_INNER);
-                    obs_sceneitem_set_bounds_alignment(textItem, OBS_ALIGN_CENTER);
-                    obs_sceneitem_set_bounds(textItem, &textBounds);
-                    obs_sceneitem_set_order(textItem, OBS_ORDER_MOVE_TOP);
+                        obs_sceneitem_set_alignment(textItem, OBS_ALIGN_TOP | OBS_ALIGN_LEFT);
+                        obs_sceneitem_set_pos(textItem, &textPos);
+                        obs_sceneitem_set_bounds_type(textItem, OBS_BOUNDS_SCALE_INNER);
+                        obs_sceneitem_set_bounds_alignment(textItem, OBS_ALIGN_CENTER);
+                        obs_sceneitem_set_bounds(textItem, &textBounds);
+                        obs_sceneitem_set_order(textItem, OBS_ORDER_MOVE_TOP);
+                    }
                     obs_sceneitem_set_visible(textItem, true);
+
+                    if (hasSeparateLiveScene) {
+                        obs_sceneitem_t *liveTextItem =
+                            obs_scene_find_source(liveScene, textSourceName.c_str());
+                        if (!liveTextItem) {
+                            liveTextItem = obs_scene_add(liveScene, textSrc.get());
+                        }
+                        if (liveTextItem) {
+                            copySceneItemTransform(textItem, liveTextItem);
+                            obs_sceneitem_set_order(liveTextItem, OBS_ORDER_MOVE_TOP);
+                            obs_sceneitem_set_visible(liveTextItem, true);
+                        }
+                    }
                 }
             }
         }
     } else {
-        obs_sceneitem_t *textItem = obs_scene_find_source(scene, kTitleBarTextSourceName);
+        obs_sceneitem_t *textItem = obs_scene_find_source(scene, textSourceName.c_str());
         if (textItem) {
             obs_sceneitem_set_visible(textItem, false);
+        }
+        if (hasSeparateLiveScene) {
+            obs_sceneitem_t *liveTextItem =
+                obs_scene_find_source(liveScene, textSourceName.c_str());
+            if (liveTextItem) {
+                obs_sceneitem_set_visible(liveTextItem, false);
+            }
         }
     }
 
     titleBarActiveSceneName_ = resolvedSceneName;
+    titleBarActiveVideoSourceName_ = videoSourceName;
+    titleBarActiveTextSourceName_ = textSourceName;
     machine_.setActiveTitleBar(index);
     emit stateChanged(machine_.state());
 }
@@ -957,24 +1127,24 @@ void SwitcherController::stopTitleBar()
         return;
     }
 
-    if (!titleBarActiveSceneName_.empty()) {
-        hideTitleBarItemsInScene(titleBarActiveSceneName_);
-        titleBarActiveSceneName_.clear();
-    } else {
-        ObsSourcePtr curScene(obs_frontend_get_current_scene());
-        if (curScene) {
-            const char *name = obs_source_get_name(curScene.get());
-            if (name && name[0] != '\0') {
-                hideTitleBarItemsInScene(name);
+    disconnectTitleBarMediaEndedSignal();
+
+    const std::string activeVideo = titleBarActiveVideoSourceName_;
+    const std::string activeText = titleBarActiveTextSourceName_;
+
+    if (!activeVideo.empty() || !activeText.empty()) {
+        hideTitleBarItems(titleBarActiveSceneName_, activeVideo, activeText);
+        if (!activeVideo.empty()) {
+            ObsSourcePtr videoSrc(obs_get_source_by_name(activeVideo.c_str()));
+            if (videoSrc) {
+                obs_source_media_stop(videoSrc.get());
             }
         }
     }
 
-    ObsSourcePtr videoSrc(obs_get_source_by_name(kTitleBarVideoSourceName));
-    if (videoSrc) {
-        obs_source_media_stop(videoSrc.get());
-    }
-
+    titleBarActiveSceneName_.clear();
+    titleBarActiveVideoSourceName_.clear();
+    titleBarActiveTextSourceName_.clear();
     machine_.setActiveTitleBar(-1);
     emit stateChanged(machine_.state());
 }
@@ -1175,26 +1345,47 @@ void SwitcherController::disconnectTitleBarMediaEndedSignal()
     titleBarWeakSource_ = nullptr;
 }
 
-void SwitcherController::hideTitleBarItemsInScene(const std::string &sceneName)
+void SwitcherController::hideTitleBarItems(const std::string &sceneName,
+                                           const std::string &videoSourceName,
+                                           const std::string &textSourceName)
 {
-    if (sceneName.empty()) {
-        return;
+    auto hideInScene = [&videoSourceName, &textSourceName](obs_scene_t *scene) {
+        if (!scene) {
+            return;
+        }
+        if (!videoSourceName.empty()) {
+            obs_sceneitem_t *videoItem = obs_scene_find_source(scene, videoSourceName.c_str());
+            if (videoItem) {
+                obs_sceneitem_set_visible(videoItem, false);
+            }
+        }
+        if (!textSourceName.empty()) {
+            obs_sceneitem_t *textItem = obs_scene_find_source(scene, textSourceName.c_str());
+            if (textItem) {
+                obs_sceneitem_set_visible(textItem, false);
+            }
+        }
+    };
+
+    obs_scene_t *origScene = nullptr;
+    ObsSourcePtr sceneSource;
+    if (!sceneName.empty()) {
+        sceneSource.reset(obs_get_source_by_name(sceneName.c_str()));
+    } else {
+        sceneSource.reset(obs_frontend_get_current_scene());
     }
-    ObsSourcePtr sceneSource(obs_get_source_by_name(sceneName.c_str()));
-    if (!sceneSource) {
-        return;
+    if (sceneSource) {
+        origScene = obs_scene_from_source(sceneSource.get());
+        hideInScene(origScene);
     }
-    obs_scene_t *scene = obs_scene_from_source(sceneSource.get());
-    if (!scene) {
-        return;
-    }
-    obs_sceneitem_t *videoItem = obs_scene_find_source(scene, kTitleBarVideoSourceName);
-    if (videoItem) {
-        obs_sceneitem_set_visible(videoItem, false);
-    }
-    obs_sceneitem_t *textItem = obs_scene_find_source(scene, kTitleBarTextSourceName);
-    if (textItem) {
-        obs_sceneitem_set_visible(textItem, false);
+
+    // Also hide in Studio Mode's live duplicated Program scene if distinct.
+    ObsSourcePtr liveSceneSource = resolveLiveProgramSceneSource();
+    if (liveSceneSource) {
+        obs_scene_t *liveScene = obs_scene_from_source(liveSceneSource.get());
+        if (liveScene && liveScene != origScene) {
+            hideInScene(liveScene);
+        }
     }
 }
 
@@ -1472,20 +1663,35 @@ void SwitcherController::syncOverlaysFromObs()
         return;
     }
 
+    ObsSourcePtr liveSceneSource = resolveLiveProgramSceneSource();
+    obs_scene_t *liveScene =
+        liveSceneSource ? obs_scene_from_source(liveSceneSource.get()) : nullptr;
+
     const SwitcherConfig &cfg = machine_.config();
     for (size_t i = 0; i < cfg.overlays.size(); ++i) {
         const OverlaySlot &slot = cfg.overlays[i];
         bool isVisible = false;
 
         if (!slot.sourceName.empty()) {
-            ObsSourcePtr sceneSource = resolveOverlaySceneSource(slot, cfg);
-            if (sceneSource) {
-                obs_scene_t *scene = obs_scene_from_source(sceneSource.get());
-                if (scene) {
-                    obs_sceneitem_t *item =
-                        obs_scene_find_source_recursive(scene, slot.sourceName.c_str());
-                    if (item) {
-                        isVisible = obs_sceneitem_visible(item);
+            bool checkedLive = false;
+            if (liveScene && slot.sceneName.empty()) {
+                obs_sceneitem_t *liveItem =
+                    obs_scene_find_source_recursive(liveScene, slot.sourceName.c_str());
+                if (liveItem) {
+                    isVisible = obs_sceneitem_visible(liveItem);
+                    checkedLive = true;
+                }
+            }
+            if (!checkedLive) {
+                ObsSourcePtr sceneSource = resolveOverlaySceneSource(slot, cfg);
+                if (sceneSource) {
+                    obs_scene_t *scene = obs_scene_from_source(sceneSource.get());
+                    if (scene) {
+                        obs_sceneitem_t *item =
+                            obs_scene_find_source_recursive(scene, slot.sourceName.c_str());
+                        if (item) {
+                            isVisible = obs_sceneitem_visible(item);
+                        }
                     }
                 }
             }
