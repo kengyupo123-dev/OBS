@@ -8,6 +8,7 @@ A native C/C++ OBS Studio plugin (`.dll`) providing an ATEM-inspired **Camera Sw
 
 ## Features / ความสามารถหลัก
 
+- **Live Video Preview (`obs_display_t`)**: จอแสดงภาพสดแบบเรียลไทม์ รองรับโหมด **PVW + PGM** (2 จอคู่ Preview/Program), **Multiview** (ตารางจอสดทุกกล้อง คลิกเดียวเลือก PVW / ดับเบิลคลิกตัดขึ้น PGM ทันที), และ **Off** (ปิดจอเพื่อไม่กิน GPU)
 - **Program (PGM) & Preview (PVW) Buses**: แถบปุ่มกล้องพร้อมไฟ Tally สีแดง (On-Air / PGM) และสีเขียว (Queued / PVW)
 - **CUT & AUTO Transitions**: ปุ่มตัดภาพทันที (`CUT`) และปุ่มสลับภาพพร้อมเอฟเฟกต์ (`AUTO`) ที่เลือกชนิด Transition และตั้งเวลา (ms) ได้
 - **Scene Mode**: ผูกแต่ละปุ่มกล้องเข้ากับ OBS Scene รองรับ Studio Mode และซิงก์สถานะกับ OBS อัตโนมัติ
@@ -32,7 +33,8 @@ obs-camera-switcher/
 │   ├── switcher-types.hpp          # Shared POD data structures (no OBS/Qt deps)
 │   ├── switcher-state-machine.hpp/.cpp  # Pure C++17 switching state machine
 │   ├── switcher-controller.hpp/.cpp     # OBS frontend API & Qt thread-safe bridge
-│   ├── switcher-dock.hpp/.cpp           # Qt6 Custom Dock UI (PGM/PVW/CUT/AUTO)
+│   ├── obs-preview-widget.hpp/.cpp      # Native obs_display_t live video preview widget
+│   ├── switcher-dock.hpp/.cpp           # Qt6 Custom Dock UI (Previews/PGM/PVW/CUT/AUTO)
 │   └── settings-dialog.hpp/.cpp         # Qt6 Camera slot configuration dialog
 └── tests/
     └── test_switcher_state_machine.cpp  # Standalone C++17 unit tests

@@ -35,9 +35,14 @@ public:
     const SwitcherConfig &config() const { return machine_.config(); }
     const SwitcherState &state() const { return machine_.state(); }
     SwitcherMode mode() const { return machine_.config().mode; }
+    PreviewLayout previewLayout() const { return machine_.config().previewLayout; }
     int programIndex() const { return machine_.state().programIndex; }
     int previewIndex() const { return machine_.state().previewIndex; }
     bool isStudioModeEnabled() const { return machine_.state().studioModeEnabled; }
+
+    QString cameraTargetName(int index) const;
+    QString previewSourceName() const;
+    QString programSourceName() const;
 
     // OBS object enumeration helpers for UI dropdowns
     QStringList availableScenes() const;
@@ -56,6 +61,7 @@ public slots:
 
     // Configuration mutators (persist automatically and emit configChanged/stateChanged)
     void setMode(obs_switcher::SwitcherMode mode);
+    void setPreviewLayout(obs_switcher::PreviewLayout layout);
     void setTargetScene(const QString &sceneName);
     void setTransitionName(const QString &transitionName);
     void setTransitionDurationMs(int durationMs);
@@ -69,6 +75,7 @@ signals:
     void configChanged(const obs_switcher::SwitcherConfig &config);
     void obsListsChanged();
     void studioModeChanged(bool enabled);
+    void shuttingDown();
 
 private:
     void handleFrontendEventOnMainThread(int event);
@@ -92,5 +99,6 @@ private:
 } // namespace obs_switcher
 
 Q_DECLARE_METATYPE(obs_switcher::SwitcherMode)
+Q_DECLARE_METATYPE(obs_switcher::PreviewLayout)
 Q_DECLARE_METATYPE(obs_switcher::SwitcherConfig)
 Q_DECLARE_METATYPE(obs_switcher::SwitcherState)

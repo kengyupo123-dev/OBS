@@ -69,6 +69,11 @@ void SwitcherStateMachine::setAutoSwapPreviewOnCut(bool enabled)
     config_.autoSwapPreviewOnCut = enabled;
 }
 
+void SwitcherStateMachine::setPreviewLayout(PreviewLayout layout)
+{
+    config_.previewLayout = layout;
+}
+
 void SwitcherStateMachine::addCamera(const CameraSlot &slot)
 {
     config_.cameras.push_back(slot);

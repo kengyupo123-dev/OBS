@@ -1,4 +1,5 @@
 #include "switcher-dock.hpp"
+#include "obs-preview-widget.hpp"
 #include "settings-dialog.hpp"
 #include "switcher-controller.hpp"
 
@@ -28,6 +29,10 @@ constexpr int kMinButtonWidth = 108;
 constexpr int kMinColumns = 2;
 constexpr int kMaxColumns = 8;
 
+constexpr int kMinMultiviewCardWidth = 176;
+constexpr int kMinMultiviewColumns = 1;
+constexpr int kMaxMultiviewColumns = 4;
+
 QString buildDockStylesheet() {
     return QStringLiteral(
         "QFrame#SwitcherDockRoot {"
@@ -38,6 +43,21 @@ QString buildDockStylesheet() {
         "  background-color: #21242b;"
         "  border: 1px solid #303540;"
         "  border-radius: 6px;"
+        "}"
+        "QFrame#PvwMonitorFrame {"
+        "  background-color: #14161a;"
+        "  border: 2px solid #2e7d32;"
+        "  border-radius: 6px;"
+        "}"
+        "QFrame#PgmMonitorFrame {"
+        "  background-color: #14161a;"
+        "  border: 2px solid #c62828;"
+        "  border-radius: 6px;"
+        "}"
+        "QLabel#MonitorTitle {"
+        "  color: #dfe3ea;"
+        "  font-size: 11px;"
+        "  font-weight: 600;"
         "}"
         "QLabel#BusBadgePgm {"
         "  background-color: #b71c1c;"
@@ -159,7 +179,7 @@ SwitcherDock::SwitcherDock(SwitcherController *controller, QWidget *parent)
     : QFrame(parent), controller_(controller) {
     setObjectName(QStringLiteral("SwitcherDockRoot"));
     setFocusPolicy(Qt::StrongFocus);
-    setMinimumSize(280, 260);
+    setMinimumSize(300, 280);
 
     setupUi();
     setupShortcuts();
@@ -167,7 +187,9 @@ SwitcherDock::SwitcherDock(SwitcherController *controller, QWidget *parent)
     refreshAllFromController();
 }
 
-SwitcherDock::~SwitcherDock() = default;
+SwitcherDock::~SwitcherDock() {
+    onShuttingDown();
+}
 
 void SwitcherDock::setupUi() {
     setStyleSheet(buildDockStylesheet());
@@ -177,7 +199,7 @@ void SwitcherDock::setupUi() {
     rootLayout->setSpacing(8);
 
     // -------------------------------------------------------------------------
-    // Header Bar: Mode toggle, Target Scene (Source Mode), Studio badge, Settings
+    // Header Bar: Mode toggle, Preview layout, Target Scene, Studio badge, Settings
     // -------------------------------------------------------------------------
     auto *headerBar = new QFrame(this);
     headerBar->setObjectName(QStringLiteral("HeaderBar"));
@@ -194,6 +216,17 @@ void SwitcherDock::setupUi() {
     modeCombo_->setToolTip(tr("Switch between Scene Mode and Source Mode"));
     modeCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
+    previewLayoutCombo_ = new QComboBox(headerBar);
+    previewLayoutCombo_->addItem(tr("PVW + PGM"),
+                                 static_cast<int>(PreviewLayout::PvwPgm));
+    previewLayoutCombo_->addItem(tr("Multiview"),
+                                 static_cast<int>(PreviewLayout::Multiview));
+    previewLayoutCombo_->addItem(tr("Preview Off"),
+                                 static_cast<int>(PreviewLayout::Off));
+    previewLayoutCombo_->setToolTip(
+        tr("Live video preview layout (PVW + PGM, Multiview grid, or Off)"));
+    previewLayoutCombo_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+
     studioBadgeLabel_ = new QLabel(tr("STUDIO OFF"), headerBar);
     studioBadgeLabel_->setAlignment(Qt::AlignCenter);
     studioBadgeLabel_->setToolTip(tr("OBS Studio Mode status"));
@@ -205,6 +238,7 @@ void SwitcherDock::setupUi() {
     settingsButton_->setCursor(Qt::PointingHandCursor);
 
     headerTopRow->addWidget(modeCombo_, 1);
+    headerTopRow->addWidget(previewLayoutCombo_);
     headerTopRow->addWidget(studioBadgeLabel_);
     headerTopRow->addWidget(settingsButton_);
     headerVBox->addLayout(headerTopRow);
@@ -224,7 +258,7 @@ void SwitcherDock::setupUi() {
     rootLayout->addWidget(headerBar);
 
     // -------------------------------------------------------------------------
-    // Scrollable Camera Buses Area (PGM + PVW)
+    // Scrollable Body: Live Video Preview + Camera Buses (PGM + PVW)
     // -------------------------------------------------------------------------
     auto *scrollArea = new QScrollArea(this);
     scrollArea->setWidgetResizable(true);
@@ -236,6 +270,73 @@ void SwitcherDock::setupUi() {
     auto *busesLayout = new QVBoxLayout(busesHost);
     busesLayout->setContentsMargins(0, 0, 0, 0);
     busesLayout->setSpacing(8);
+
+    // Live Video Preview Host (PVW+PGM monitors OR Multiview grid)
+    previewHost_ = new QWidget(busesHost);
+    auto *previewHostLayout = new QVBoxLayout(previewHost_);
+    previewHostLayout->setContentsMargins(0, 0, 0, 0);
+    previewHostLayout->setSpacing(6);
+
+    // 1) PVW + PGM side-by-side monitors
+    pvwPgmContainer_ = new QWidget(previewHost_);
+    auto *pvwPgmLayout = new QHBoxLayout(pvwPgmContainer_);
+    pvwPgmLayout->setContentsMargins(0, 0, 0, 0);
+    pvwPgmLayout->setSpacing(8);
+
+    // Left: PREVIEW monitor
+    pvwMonitorFrame_ = new QFrame(pvwPgmContainer_);
+    pvwMonitorFrame_->setObjectName(QStringLiteral("PvwMonitorFrame"));
+    auto *pvwMonVBox = new QVBoxLayout(pvwMonitorFrame_);
+    pvwMonVBox->setContentsMargins(4, 4, 4, 4);
+    pvwMonVBox->setSpacing(4);
+
+    auto *pvwMonHeader = new QHBoxLayout();
+    pvwMonHeader->setSpacing(6);
+    auto *pvwMonBadge = new QLabel(tr("PREVIEW"), pvwMonitorFrame_);
+    pvwMonBadge->setObjectName(QStringLiteral("BusBadgePvw"));
+    pvwMonitorLabel_ = new QLabel(QString::fromUtf8("\xE2\x80\x94"), pvwMonitorFrame_);
+    pvwMonitorLabel_->setObjectName(QStringLiteral("MonitorTitle"));
+    pvwMonHeader->addWidget(pvwMonBadge);
+    pvwMonHeader->addWidget(pvwMonitorLabel_, 1);
+    pvwMonVBox->addLayout(pvwMonHeader);
+
+    pvwPreviewWidget_ = new ObsPreviewWidget(pvwMonitorFrame_);
+    pvwPreviewWidget_->setToolTip(tr("Live Preview monitor"));
+    pvwMonVBox->addWidget(pvwPreviewWidget_, 1);
+
+    // Right: PROGRAM monitor
+    pgmMonitorFrame_ = new QFrame(pvwPgmContainer_);
+    pgmMonitorFrame_->setObjectName(QStringLiteral("PgmMonitorFrame"));
+    auto *pgmMonVBox = new QVBoxLayout(pgmMonitorFrame_);
+    pgmMonVBox->setContentsMargins(4, 4, 4, 4);
+    pgmMonVBox->setSpacing(4);
+
+    auto *pgmMonHeader = new QHBoxLayout();
+    pgmMonHeader->setSpacing(6);
+    auto *pgmMonBadge = new QLabel(tr("PROGRAM"), pgmMonitorFrame_);
+    pgmMonBadge->setObjectName(QStringLiteral("BusBadgePgm"));
+    pgmMonitorLabel_ = new QLabel(QString::fromUtf8("\xE2\x80\x94"), pgmMonitorFrame_);
+    pgmMonitorLabel_->setObjectName(QStringLiteral("MonitorTitle"));
+    pgmMonHeader->addWidget(pgmMonBadge);
+    pgmMonHeader->addWidget(pgmMonitorLabel_, 1);
+    pgmMonVBox->addLayout(pgmMonHeader);
+
+    pgmPreviewWidget_ = new ObsPreviewWidget(pgmMonitorFrame_);
+    pgmPreviewWidget_->setToolTip(tr("Live Program (On Air) monitor"));
+    pgmMonVBox->addWidget(pgmPreviewWidget_, 1);
+
+    pvwPgmLayout->addWidget(pvwMonitorFrame_, 1);
+    pvwPgmLayout->addWidget(pgmMonitorFrame_, 1);
+    previewHostLayout->addWidget(pvwPgmContainer_);
+
+    // 2) Multiview grid container
+    multiviewContainer_ = new QWidget(previewHost_);
+    multiviewGridLayout_ = new QGridLayout(multiviewContainer_);
+    multiviewGridLayout_->setContentsMargins(0, 0, 0, 0);
+    multiviewGridLayout_->setSpacing(6);
+    previewHostLayout->addWidget(multiviewContainer_);
+
+    busesLayout->addWidget(previewHost_);
 
     // Empty state prompt (shown when 0 cameras configured)
     emptyStateButton_ = new QPushButton(
@@ -355,6 +456,8 @@ void SwitcherDock::setupUi() {
     // Local UI signal wiring
     connect(modeCombo_, &QComboBox::currentIndexChanged,
             this, &SwitcherDock::onModeComboChanged);
+    connect(previewLayoutCombo_, &QComboBox::currentIndexChanged,
+            this, &SwitcherDock::onPreviewLayoutComboChanged);
     connect(targetSceneCombo_, &QComboBox::currentIndexChanged,
             this, &SwitcherDock::onTargetSceneComboChanged);
     connect(settingsButton_, &QPushButton::clicked,
@@ -432,14 +535,41 @@ void SwitcherDock::connectControllerSignals() {
             this, &SwitcherDock::onObsListsChanged);
     connect(controller_, &SwitcherController::studioModeChanged,
             this, &SwitcherDock::onStudioModeChanged);
+    connect(controller_, &SwitcherController::shuttingDown,
+            this, &SwitcherDock::onShuttingDown);
+}
+
+void SwitcherDock::onShuttingDown() {
+    if (shuttingDown_) {
+        return;
+    }
+    shuttingDown_ = true;
+
+    if (pvwPreviewWidget_) {
+        pvwPreviewWidget_->shutdownDisplay();
+    }
+    if (pgmPreviewWidget_) {
+        pgmPreviewWidget_->shutdownDisplay();
+    }
+    for (const MultiviewCard &card : multiviewCards_) {
+        if (card.preview) {
+            card.preview->shutdownDisplay();
+        }
+    }
 }
 
 void SwitcherDock::resizeEvent(QResizeEvent *event) {
     QFrame::resizeEvent(event);
-    const int cols = computeColumnCount(event->size().width() - 36);
+    const int availWidth = event->size().width() - 36;
+    const int cols = computeColumnCount(availWidth);
     if (cols != currentColumns_) {
         currentColumns_ = cols;
         reflowBusGrids(currentColumns_);
+    }
+    const int mvCols = computeMultiviewColumnCount(availWidth);
+    if (mvCols != currentMultiviewColumns_) {
+        currentMultiviewColumns_ = mvCols;
+        reflowMultiviewGrid(currentMultiviewColumns_);
     }
 }
 
@@ -451,31 +581,56 @@ int SwitcherDock::computeColumnCount(int availableWidth) const {
     return std::clamp(rawCols, kMinColumns, kMaxColumns);
 }
 
+int SwitcherDock::computeMultiviewColumnCount(int availableWidth) const {
+    if (availableWidth <= 0) {
+        return currentMultiviewColumns_;
+    }
+    const int rawCols = availableWidth / kMinMultiviewCardWidth;
+    return std::clamp(rawCols, kMinMultiviewColumns, kMaxMultiviewColumns);
+}
+
 void SwitcherDock::refreshAllFromController() {
     refreshObsDropdowns();
     updateHeaderControls();
     updateTransitionControls();
     rebuildCameraBuses();
+    rebuildMultiviewCards();
+    updatePreviewLayoutVisibility();
     updateStudioModeBadge(controller_ ? controller_->isStudioModeEnabled() : false);
+    updatePreviewSources();
     updateTallyHighlights();
 }
 
 void SwitcherDock::onStateChanged(const SwitcherState &state) {
+    if (shuttingDown_) {
+        return;
+    }
     updateStudioModeBadge(state.studioModeEnabled);
+    updatePreviewSources();
     updateTallyHighlights();
 }
 
 void SwitcherDock::onConfigChanged(const SwitcherConfig &) {
+    if (shuttingDown_) {
+        return;
+    }
     updateHeaderControls();
     updateTransitionControls();
     rebuildCameraBuses();
+    rebuildMultiviewCards();
+    updatePreviewLayoutVisibility();
+    updatePreviewSources();
     updateTallyHighlights();
 }
 
 void SwitcherDock::onObsListsChanged() {
+    if (shuttingDown_) {
+        return;
+    }
     refreshObsDropdowns();
     updateHeaderControls();
     updateTransitionControls();
+    updatePreviewSources();
 }
 
 void SwitcherDock::onStudioModeChanged(bool enabled) {
@@ -544,6 +699,15 @@ void SwitcherDock::updateHeaderControls() {
         const int idx = modeCombo_->findData(static_cast<int>(cfg.mode));
         if (idx >= 0) {
             modeCombo_->setCurrentIndex(idx);
+        }
+    }
+
+    {
+        QSignalBlocker blocker(previewLayoutCombo_);
+        const int idx =
+            previewLayoutCombo_->findData(static_cast<int>(cfg.previewLayout));
+        if (idx >= 0) {
+            previewLayoutCombo_->setCurrentIndex(idx);
         }
     }
 
@@ -625,6 +789,193 @@ void SwitcherDock::updateTransitionControls() {
     const bool hasCameras = !cfg.cameras.empty();
     cutButton_->setEnabled(hasCameras);
     autoButton_->setEnabled(hasCameras);
+}
+
+void SwitcherDock::clearMultiviewCards() {
+    for (MultiviewCard &card : multiviewCards_) {
+        if (card.preview) {
+            card.preview->destroyDisplay();
+            card.preview->clearSource();
+        }
+        if (card.frame) {
+            multiviewGridLayout_->removeWidget(card.frame);
+            card.frame->hide();
+            card.frame->deleteLater();
+        }
+    }
+    multiviewCards_.clear();
+}
+
+void SwitcherDock::rebuildMultiviewCards() {
+    clearMultiviewCards();
+
+    if (!controller_ || shuttingDown_) {
+        return;
+    }
+
+    const auto &cameras = controller_->config().cameras;
+    if (cameras.empty() || controller_->previewLayout() != PreviewLayout::Multiview) {
+        return;
+    }
+
+    multiviewCards_.reserve(cameras.size());
+
+    for (size_t i = 0; i < cameras.size(); ++i) {
+        const int idx = static_cast<int>(i);
+        const CameraSlot &slot = cameras[i];
+        const QString displayLabel =
+            !slot.label.empty()
+                ? QString::fromStdString(slot.label)
+                : tr("Cam %1").arg(idx + 1);
+
+        auto *cardFrame = new QFrame(multiviewContainer_);
+        auto *cardLayout = new QVBoxLayout(cardFrame);
+        cardLayout->setContentsMargins(4, 4, 4, 4);
+        cardLayout->setSpacing(4);
+
+        auto *preview = new ObsPreviewWidget(cardFrame);
+        preview->setToolTip(
+            tr("%1 — Click: Queue in Preview | Double-click: Cut to Program")
+                .arg(displayLabel));
+        connect(preview, &ObsPreviewWidget::clicked, this, [this, idx]() {
+            if (controller_) {
+                controller_->selectPreview(idx);
+            }
+        });
+        connect(preview, &ObsPreviewWidget::doubleClicked, this, [this, idx]() {
+            if (controller_) {
+                controller_->cutToProgram(idx);
+            }
+        });
+
+        auto *footerRow = new QHBoxLayout();
+        footerRow->setSpacing(6);
+
+        auto *tallyBadge = new QLabel(QString::number(idx + 1), cardFrame);
+        tallyBadge->setAlignment(Qt::AlignCenter);
+
+        auto *nameLabel = new QLabel(displayLabel, cardFrame);
+        nameLabel->setObjectName(QStringLiteral("MonitorTitle"));
+
+        footerRow->addWidget(tallyBadge);
+        footerRow->addWidget(nameLabel, 1);
+
+        cardLayout->addWidget(preview, 1);
+        cardLayout->addLayout(footerRow);
+
+        MultiviewCard card;
+        card.frame = cardFrame;
+        card.preview = preview;
+        card.tallyBadge = tallyBadge;
+        card.nameLabel = nameLabel;
+        multiviewCards_.push_back(card);
+    }
+
+    currentMultiviewColumns_ = computeMultiviewColumnCount(width() - 36);
+    reflowMultiviewGrid(currentMultiviewColumns_);
+}
+
+void SwitcherDock::reflowMultiviewGrid(int columns) {
+    const int cols = std::max(1, columns);
+    for (const MultiviewCard &card : multiviewCards_) {
+        if (card.frame) {
+            multiviewGridLayout_->removeWidget(card.frame);
+        }
+    }
+    for (size_t i = 0; i < multiviewCards_.size(); ++i) {
+        if (multiviewCards_[i].frame) {
+            const int row = static_cast<int>(i) / cols;
+            const int col = static_cast<int>(i) % cols;
+            multiviewGridLayout_->addWidget(multiviewCards_[i].frame, row, col);
+        }
+    }
+}
+
+void SwitcherDock::updatePreviewLayoutVisibility() {
+    if (!controller_ || shuttingDown_) {
+        previewHost_->setVisible(false);
+        return;
+    }
+
+    const PreviewLayout layout = controller_->previewLayout();
+    const bool hasCameras = !controller_->config().cameras.empty();
+
+    if (layout == PreviewLayout::Off || !hasCameras) {
+        previewHost_->setVisible(false);
+        pvwPgmContainer_->setVisible(false);
+        multiviewContainer_->setVisible(false);
+        if (pvwPreviewWidget_) {
+            pvwPreviewWidget_->destroyDisplay();
+            pvwPreviewWidget_->clearSource();
+        }
+        if (pgmPreviewWidget_) {
+            pgmPreviewWidget_->destroyDisplay();
+            pgmPreviewWidget_->clearSource();
+        }
+        for (const MultiviewCard &card : multiviewCards_) {
+            if (card.preview) {
+                card.preview->destroyDisplay();
+                card.preview->clearSource();
+            }
+        }
+        return;
+    }
+
+    previewHost_->setVisible(true);
+
+    if (layout == PreviewLayout::PvwPgm) {
+        multiviewContainer_->setVisible(false);
+        for (const MultiviewCard &card : multiviewCards_) {
+            if (card.preview) {
+                card.preview->destroyDisplay();
+                card.preview->clearSource();
+            }
+        }
+        pvwPgmContainer_->setVisible(true);
+    } else if (layout == PreviewLayout::Multiview) {
+        pvwPgmContainer_->setVisible(false);
+        if (pvwPreviewWidget_) {
+            pvwPreviewWidget_->destroyDisplay();
+            pvwPreviewWidget_->clearSource();
+        }
+        if (pgmPreviewWidget_) {
+            pgmPreviewWidget_->destroyDisplay();
+            pgmPreviewWidget_->clearSource();
+        }
+        multiviewContainer_->setVisible(true);
+    }
+}
+
+void SwitcherDock::updatePreviewSources() {
+    if (!controller_ || shuttingDown_) {
+        return;
+    }
+
+    const PreviewLayout layout = controller_->previewLayout();
+    if (layout == PreviewLayout::Off) {
+        return;
+    }
+
+    const auto &cameras = controller_->config().cameras;
+    if (cameras.empty()) {
+        return;
+    }
+
+    if (layout == PreviewLayout::PvwPgm) {
+        if (pvwPreviewWidget_) {
+            pvwPreviewWidget_->setSourceByName(controller_->previewSourceName());
+        }
+        if (pgmPreviewWidget_) {
+            pgmPreviewWidget_->setSourceByName(controller_->programSourceName());
+        }
+    } else if (layout == PreviewLayout::Multiview) {
+        for (size_t i = 0; i < multiviewCards_.size() && i < cameras.size(); ++i) {
+            if (multiviewCards_[i].preview) {
+                multiviewCards_[i].preview->setSourceByName(
+                    controller_->cameraTargetName(static_cast<int>(i)));
+            }
+        }
+    }
 }
 
 void SwitcherDock::rebuildCameraBuses() {
@@ -815,30 +1166,81 @@ void SwitcherDock::updateTallyHighlights() {
             pvwButtons_[i]->setStyleSheet(
                 buildCameraButtonStyle(cameras[i], false, isPvw));
         }
+
+        if (i < multiviewCards_.size()) {
+            const MultiviewCard &card = multiviewCards_[i];
+            if (isPgm) {
+                card.frame->setStyleSheet(QStringLiteral(
+                    "QFrame { background-color: #14161a; border: 2px solid #ef4444; "
+                    "border-radius: 6px; }"));
+                card.tallyBadge->setText(isPvw ? tr("PGM/PVW") : tr("PGM"));
+                card.tallyBadge->setStyleSheet(QStringLiteral(
+                    "QLabel { background-color: #c62828; color: #ffffff; "
+                    "border-radius: 3px; padding: 1px 6px; font-weight: 800; "
+                    "font-size: 10px; }"));
+            } else if (isPvw) {
+                card.frame->setStyleSheet(QStringLiteral(
+                    "QFrame { background-color: #14161a; border: 2px solid #43a047; "
+                    "border-radius: 6px; }"));
+                card.tallyBadge->setText(tr("PVW"));
+                card.tallyBadge->setStyleSheet(QStringLiteral(
+                    "QLabel { background-color: #2e7d32; color: #ffffff; "
+                    "border-radius: 3px; padding: 1px 6px; font-weight: 800; "
+                    "font-size: 10px; }"));
+            } else {
+                const QColor accent(QString::fromStdString(cameras[i].accentColor));
+                const QString topBorder =
+                    accent.isValid()
+                        ? QStringLiteral("border-top: 3px solid %1;")
+                              .arg(accent.name(QColor::HexRgb))
+                        : QString();
+                card.frame->setStyleSheet(QStringLiteral(
+                    "QFrame { background-color: #14161a; border: 1px solid #343942; "
+                    "%1 border-radius: 6px; }")
+                                              .arg(topBorder));
+                card.tallyBadge->setText(QString::number(idx + 1));
+                card.tallyBadge->setStyleSheet(QStringLiteral(
+                    "QLabel { background-color: #2c313c; color: #9aa3b2; "
+                    "border-radius: 3px; padding: 1px 6px; font-weight: 700; "
+                    "font-size: 10px; }"));
+            }
+        }
     }
 
     if (st.programIndex >= 0 &&
         st.programIndex < static_cast<int>(cameras.size())) {
         const auto &cam = cameras[static_cast<size_t>(st.programIndex)];
-        pgmActiveLabel_->setText(
-            tr("ON AIR: %1").arg(QString::fromStdString(cam.label)));
+        const QString name = QString::fromStdString(cam.label);
+        pgmActiveLabel_->setText(tr("ON AIR: %1").arg(name));
         pgmActiveLabel_->setStyleSheet(
             QStringLiteral("color: #ff8a80; font-size: 11px; font-weight: 700;"));
+        if (pgmMonitorLabel_) {
+            pgmMonitorLabel_->setText(name);
+        }
     } else {
         pgmActiveLabel_->setText(tr("ON AIR: ") + QString::fromUtf8("\xE2\x80\x94"));
         pgmActiveLabel_->setStyleSheet(QString());
+        if (pgmMonitorLabel_) {
+            pgmMonitorLabel_->setText(QString::fromUtf8("\xE2\x80\x94"));
+        }
     }
 
     if (st.previewIndex >= 0 &&
         st.previewIndex < static_cast<int>(cameras.size())) {
         const auto &cam = cameras[static_cast<size_t>(st.previewIndex)];
-        pvwActiveLabel_->setText(
-            tr("NEXT: %1").arg(QString::fromStdString(cam.label)));
+        const QString name = QString::fromStdString(cam.label);
+        pvwActiveLabel_->setText(tr("NEXT: %1").arg(name));
         pvwActiveLabel_->setStyleSheet(
             QStringLiteral("color: #81c784; font-size: 11px; font-weight: 700;"));
+        if (pvwMonitorLabel_) {
+            pvwMonitorLabel_->setText(name);
+        }
     } else {
         pvwActiveLabel_->setText(tr("NEXT: ") + QString::fromUtf8("\xE2\x80\x94"));
         pvwActiveLabel_->setStyleSheet(QString());
+        if (pvwMonitorLabel_) {
+            pvwMonitorLabel_->setText(QString::fromUtf8("\xE2\x80\x94"));
+        }
     }
 }
 
@@ -848,6 +1250,15 @@ void SwitcherDock::onModeComboChanged(int index) {
     }
     const auto mode = static_cast<SwitcherMode>(modeCombo_->itemData(index).toInt());
     controller_->setMode(mode);
+}
+
+void SwitcherDock::onPreviewLayoutComboChanged(int index) {
+    if (!controller_ || index < 0) {
+        return;
+    }
+    const auto layout =
+        static_cast<PreviewLayout>(previewLayoutCombo_->itemData(index).toInt());
+    controller_->setPreviewLayout(layout);
 }
 
 void SwitcherDock::onTargetSceneComboChanged(int index) {

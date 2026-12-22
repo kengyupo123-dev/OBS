@@ -520,6 +520,21 @@ void testConfigDurationClampingAndModeSwitch()
     CHECK_EQ(sm.state().programIndex, 1);
     CHECK_EQ(sm.state().previewIndex, 2);
 
+    // PreviewLayout default & mutator
+    CHECK_EQ(sm.config().previewLayout, PreviewLayout::PvwPgm);
+    sm.setPreviewLayout(PreviewLayout::Multiview);
+    CHECK_EQ(sm.config().previewLayout, PreviewLayout::Multiview);
+    sm.setPreviewLayout(PreviewLayout::Off);
+    CHECK_EQ(sm.config().previewLayout, PreviewLayout::Off);
+    CHECK_EQ(sm.state().programIndex, 1);
+    CHECK_EQ(sm.state().previewIndex, 2);
+
+    SwitcherConfig cmpA = sm.config();
+    SwitcherConfig cmpB = cmpA;
+    CHECK(cmpA == cmpB);
+    cmpB.previewLayout = PreviewLayout::PvwPgm;
+    CHECK(cmpA != cmpB);
+
     // Shrinking cameras via setConfig clamps out-of-range indices to -1
     SwitcherConfig smaller = sm.config();
     smaller.cameras.resize(2); // valid indices: 0, 1

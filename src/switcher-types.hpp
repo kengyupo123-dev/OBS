@@ -19,6 +19,12 @@ enum class TransitionKind {
     Auto = 1
 };
 
+enum class PreviewLayout {
+    Off = 0,
+    PvwPgm = 1,
+    Multiview = 2
+};
+
 struct CameraSlot {
     std::string id;
     std::string label;
@@ -44,6 +50,7 @@ struct SwitcherConfig {
     std::string transitionName = "Fade";
     int transitionDurationMs = kDefaultTransitionDurationMs;
     bool autoSwapPreviewOnCut = true;
+    PreviewLayout previewLayout = PreviewLayout::PvwPgm;
 
     bool operator==(const SwitcherConfig &other) const {
         return mode == other.mode &&
@@ -51,7 +58,8 @@ struct SwitcherConfig {
                cameras == other.cameras &&
                transitionName == other.transitionName &&
                transitionDurationMs == other.transitionDurationMs &&
-               autoSwapPreviewOnCut == other.autoSwapPreviewOnCut;
+               autoSwapPreviewOnCut == other.autoSwapPreviewOnCut &&
+               previewLayout == other.previewLayout;
     }
 
     bool operator!=(const SwitcherConfig &other) const {

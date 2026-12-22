@@ -24,6 +24,7 @@ public:
     void setTransitionName(const std::string &transitionName);
     void setTransitionDurationMs(int durationMs);
     void setAutoSwapPreviewOnCut(bool enabled);
+    void setPreviewLayout(PreviewLayout layout);
 
     // Camera slot management (preserves/adjusts PGM & PVW indices safely)
     void addCamera(const CameraSlot &slot);

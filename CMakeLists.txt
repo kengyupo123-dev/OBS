@@ -38,6 +38,8 @@ if(BUILD_OBS_PLUGIN)
         src/switcher-state-machine.cpp
         src/switcher-controller.hpp
         src/switcher-controller.cpp
+        src/obs-preview-widget.hpp
+        src/obs-preview-widget.cpp
         src/switcher-dock.hpp
         src/switcher-dock.cpp
         src/settings-dialog.hpp

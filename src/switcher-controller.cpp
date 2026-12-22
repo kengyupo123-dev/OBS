@@ -175,6 +175,32 @@ obs_source_t *findCutTransition(const obs_frontend_source_list &transitions)
     return nullptr;
 }
 
+const char *previewLayoutToString(obs_switcher::PreviewLayout layout)
+{
+    switch (layout) {
+    case obs_switcher::PreviewLayout::Off:
+        return "off";
+    case obs_switcher::PreviewLayout::Multiview:
+        return "multiview";
+    case obs_switcher::PreviewLayout::PvwPgm:
+    default:
+        return "pvw_pgm";
+    }
+}
+
+obs_switcher::PreviewLayout previewLayoutFromString(const char *str)
+{
+    if (str) {
+        if (std::strcmp(str, "off") == 0) {
+            return obs_switcher::PreviewLayout::Off;
+        }
+        if (std::strcmp(str, "multiview") == 0) {
+            return obs_switcher::PreviewLayout::Multiview;
+        }
+    }
+    return obs_switcher::PreviewLayout::PvwPgm;
+}
+
 } // namespace
 
 namespace obs_switcher {
@@ -182,6 +208,7 @@ namespace obs_switcher {
 SwitcherController::SwitcherController(QObject *parent) : QObject(parent)
 {
     qRegisterMetaType<obs_switcher::SwitcherMode>("obs_switcher::SwitcherMode");
+    qRegisterMetaType<obs_switcher::PreviewLayout>("obs_switcher::PreviewLayout");
     qRegisterMetaType<obs_switcher::SwitcherConfig>("obs_switcher::SwitcherConfig");
     qRegisterMetaType<obs_switcher::SwitcherState>("obs_switcher::SwitcherState");
 }
@@ -211,6 +238,7 @@ void SwitcherController::shutdown()
     }
 
     shuttingDown_.store(true);
+    emit shuttingDown();
     obs_frontend_remove_event_callback(obsFrontendEventTrampoline, this);
     saveConfig();
 }
@@ -232,6 +260,7 @@ bool SwitcherController::loadConfig()
     obs_data_set_default_string(root.get(), "transition_name", "Fade");
     obs_data_set_default_int(root.get(), "transition_duration_ms", kDefaultTransitionDurationMs);
     obs_data_set_default_bool(root.get(), "auto_swap_preview_on_cut", true);
+    obs_data_set_default_string(root.get(), "preview_layout", "pvw_pgm");
 
     SwitcherConfig loaded;
     const char *modeStr = obs_data_get_string(root.get(), "mode");
@@ -247,6 +276,8 @@ bool SwitcherController::loadConfig()
     loaded.transitionDurationMs =
         static_cast<int>(obs_data_get_int(root.get(), "transition_duration_ms"));
     loaded.autoSwapPreviewOnCut = obs_data_get_bool(root.get(), "auto_swap_preview_on_cut");
+    loaded.previewLayout =
+        previewLayoutFromString(obs_data_get_string(root.get(), "preview_layout"));
 
     ObsDataArrayPtr camerasArr(obs_data_get_array(root.get(), "cameras"));
     if (camerasArr) {
@@ -300,6 +331,7 @@ bool SwitcherController::saveConfig() const
     obs_data_set_string(root.get(), "transition_name", cfg.transitionName.c_str());
     obs_data_set_int(root.get(), "transition_duration_ms", cfg.transitionDurationMs);
     obs_data_set_bool(root.get(), "auto_swap_preview_on_cut", cfg.autoSwapPreviewOnCut);
+    obs_data_set_string(root.get(), "preview_layout", previewLayoutToString(cfg.previewLayout));
 
     ObsDataArrayPtr camerasArr(obs_data_array_create());
     if (camerasArr) {
@@ -318,6 +350,24 @@ bool SwitcherController::saveConfig() const
     }
 
     return obs_data_save_json_safe(root.get(), configPath.get(), "tmp", "bak");
+}
+
+QString SwitcherController::cameraTargetName(int index) const
+{
+    if (!machine_.isValidCameraIndex(index)) {
+        return {};
+    }
+    return QString::fromStdString(machine_.config().cameras[static_cast<size_t>(index)].targetName);
+}
+
+QString SwitcherController::previewSourceName() const
+{
+    return cameraTargetName(machine_.state().previewIndex);
+}
+
+QString SwitcherController::programSourceName() const
+{
+    return cameraTargetName(machine_.state().programIndex);
 }
 
 QStringList SwitcherController::availableScenes() const
@@ -429,6 +479,16 @@ void SwitcherController::setMode(SwitcherMode mode)
     syncFromObs();
     emit configChanged(machine_.config());
     emit stateChanged(machine_.state());
+}
+
+void SwitcherController::setPreviewLayout(PreviewLayout layout)
+{
+    if (machine_.config().previewLayout == layout) {
+        return;
+    }
+    machine_.setPreviewLayout(layout);
+    saveConfig();
+    emit configChanged(machine_.config());
 }
 
 void SwitcherController::setTargetScene(const QString &sceneName)
@@ -838,6 +898,32 @@ bool SwitcherController::setObsTransitionByName(const std::string &transitionNam
         }
     }
     return false;
+}
+
+const char *previewLayoutToString(obs_switcher::PreviewLayout layout)
+{
+    switch (layout) {
+    case obs_switcher::PreviewLayout::Off:
+        return "off";
+    case obs_switcher::PreviewLayout::Multiview:
+        return "multiview";
+    case obs_switcher::PreviewLayout::PvwPgm:
+    default:
+        return "pvw_pgm";
+    }
+}
+
+obs_switcher::PreviewLayout previewLayoutFromString(const char *str)
+{
+    if (str) {
+        if (std::strcmp(str, "off") == 0) {
+            return obs_switcher::PreviewLayout::Off;
+        }
+        if (std::strcmp(str, "multiview") == 0) {
+            return obs_switcher::PreviewLayout::Multiview;
+        }
+    }
+    return obs_switcher::PreviewLayout::PvwPgm;
 }
 
 } // namespace obs_switcher
