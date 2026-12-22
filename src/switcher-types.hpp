@@ -43,10 +43,31 @@ struct CameraSlot {
     }
 };
 
+struct OverlaySlot {
+    std::string id;
+    std::string label;
+    std::string sceneName;   // Empty = active Program scene (Scene Mode) or targetSceneName (Source Mode)
+    std::string sourceName;  // OBS Source name to toggle visibility on
+    std::string accentColor; // Optional hex color string (empty = default amber/orange)
+
+    bool operator==(const OverlaySlot &other) const {
+        return id == other.id &&
+               label == other.label &&
+               sceneName == other.sceneName &&
+               sourceName == other.sourceName &&
+               accentColor == other.accentColor;
+    }
+
+    bool operator!=(const OverlaySlot &other) const {
+        return !(*this == other);
+    }
+};
+
 struct SwitcherConfig {
     SwitcherMode mode = SwitcherMode::Scene;
     std::string targetSceneName; // Used in Source Mode: OBS Scene holding camera sources
     std::vector<CameraSlot> cameras;
+    std::vector<OverlaySlot> overlays;
     std::string transitionName = "Fade";
     int transitionDurationMs = kDefaultTransitionDurationMs;
     bool autoSwapPreviewOnCut = true;
@@ -56,6 +77,7 @@ struct SwitcherConfig {
         return mode == other.mode &&
                targetSceneName == other.targetSceneName &&
                cameras == other.cameras &&
+               overlays == other.overlays &&
                transitionName == other.transitionName &&
                transitionDurationMs == other.transitionDurationMs &&
                autoSwapPreviewOnCut == other.autoSwapPreviewOnCut &&
@@ -71,11 +93,13 @@ struct SwitcherState {
     int programIndex = -1; // Index into SwitcherConfig::cameras, or -1 if none/unmapped
     int previewIndex = -1; // Index into SwitcherConfig::cameras, or -1 if none/unmapped
     bool studioModeEnabled = false;
+    std::vector<bool> overlayActive; // Parallel to SwitcherConfig::overlays
 
     bool operator==(const SwitcherState &other) const {
         return programIndex == other.programIndex &&
                previewIndex == other.previewIndex &&
-               studioModeEnabled == other.studioModeEnabled;
+               studioModeEnabled == other.studioModeEnabled &&
+               overlayActive == other.overlayActive;
     }
 
     bool operator!=(const SwitcherState &other) const {

@@ -14,13 +14,14 @@ class QComboBox;
 class QLabel;
 class QPushButton;
 class QTableWidget;
+class QTabWidget;
 
 namespace obs_switcher {
 
 class SwitcherController;
 
-// Modal configuration dialog for managing camera slots, switching mode,
-// target scene (Source Mode), and per-camera accent colors.
+// Modal configuration dialog with tabs for Cameras (mode, target scene,
+// preview layout, camera slots) and DSK / Overlays (overlay toggle slots).
 class SettingsDialog : public QDialog {
     Q_OBJECT
 
@@ -35,28 +36,49 @@ private slots:
     void onRemoveCamera();
     void onMoveUp();
     void onMoveDown();
+
+    void onAddOverlay();
+    void onRemoveOverlay();
+    void onMoveOverlayUp();
+    void onMoveOverlayDown();
+
     void onSave();
 
 private:
     void setupUi();
+    QWidget *createCamerasTab();
+    QWidget *createOverlaysTab();
+
     void loadFromController();
     void refreshTargetOptions();
+    void refreshOverlaySourceChoicesForRow(int row);
     void updateModeVisibility();
     void updateRowButtonsState();
+    void updateOverlayButtonsState();
 
     void appendCameraRow(const CameraSlot &slot);
-    CameraSlot readRow(int row) const;
-    void swapRows(int rowA, int rowB);
+    CameraSlot readCameraRow(int row) const;
+    void swapCameraRows(int rowA, int rowB);
     QStringList currentTargetChoices() const;
+
+    void appendOverlayRow(const OverlaySlot &slot);
+    OverlaySlot readOverlayRow(int row) const;
+    void swapOverlayRows(int rowA, int rowB);
+    QStringList overlaySourceChoicesForScene(const QString &sceneName) const;
+
     void applyColorToButton(QPushButton *button, const QString &hexColor) const;
-    std::string generateSlotId() const;
+    std::string generateSlotId(const char *prefix) const;
 
     SwitcherController *controller_ = nullptr;
     SwitcherConfig workingConfig_;
 
+    QTabWidget *tabWidget_ = nullptr;
+
+    // Cameras tab widgets
     QComboBox *modeCombo_ = nullptr;
     QLabel *targetSceneLabel_ = nullptr;
     QComboBox *targetSceneCombo_ = nullptr;
+    QComboBox *previewLayoutCombo_ = nullptr;
     QCheckBox *autoSwapCheck_ = nullptr;
     QTableWidget *cameraTable_ = nullptr;
 
@@ -64,6 +86,15 @@ private:
     QPushButton *removeButton_ = nullptr;
     QPushButton *moveUpButton_ = nullptr;
     QPushButton *moveDownButton_ = nullptr;
+
+    // Overlays tab widgets
+    QTableWidget *overlayTable_ = nullptr;
+    QPushButton *addOverlayButton_ = nullptr;
+    QPushButton *removeOverlayButton_ = nullptr;
+    QPushButton *moveOverlayUpButton_ = nullptr;
+    QPushButton *moveOverlayDownButton_ = nullptr;
+
+    // Dialog footer buttons
     QPushButton *saveButton_ = nullptr;
     QPushButton *cancelButton_ = nullptr;
 };

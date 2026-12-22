@@ -13,6 +13,7 @@ class QLabel;
 class QPushButton;
 class QResizeEvent;
 class QShortcut;
+class QSlider;
 class QSpinBox;
 class QWidget;
 
@@ -24,8 +25,8 @@ class SwitcherController;
 // Broadcast-style (ATEM-inspired) OBS Studio Custom Dock widget.
 // Provides live OBS video previews (PVW+PGM monitors or Multiview grid),
 // PGM (Program) and PVW (Preview) camera buses with tally highlights,
-// CUT / AUTO transition controls, mode & target scene selectors, Studio Mode
-// indicator, and quick access to SettingsDialog.
+// DSK / Overlay quick-toggle buttons, CUT / AUTO / T-Bar transition controls,
+// mode & target scene selectors, Studio Mode indicator, and SettingsDialog.
 class SwitcherDock : public QFrame {
     Q_OBJECT
 
@@ -48,6 +49,9 @@ private slots:
     void onTargetSceneComboChanged(int index);
     void onTransitionComboChanged(int index);
     void onDurationChanged(int value);
+    void onTBarPressed();
+    void onTBarValueChanged(int value);
+    void onTBarReleased();
     void onOpenSettings();
 
 private:
@@ -65,22 +69,28 @@ private:
     void refreshAllFromController();
     void refreshObsDropdowns();
     void rebuildCameraBuses();
+    void rebuildDskButtons();
     void rebuildMultiviewCards();
     void clearMultiviewCards();
     void reflowBusGrids(int columns);
+    void reflowDskGrid(int columns);
     void reflowMultiviewGrid(int columns);
     void updatePreviewLayoutVisibility();
     void updatePreviewSources();
     void updateTallyHighlights();
+    void updateDskHighlights();
     void updateHeaderControls();
     void updateStudioModeBadge(bool enabled);
     void updateTransitionControls();
+    void updateTBarTooltip();
+    void snapTBarToRestingEnd();
 
     int computeColumnCount(int availableWidth) const;
     int computeMultiviewColumnCount(int availableWidth) const;
     QString buildCameraButtonStyle(const CameraSlot &slot,
                                    bool isProgramActive,
                                    bool isPreviewActive) const;
+    QString buildDskButtonStyle(const OverlaySlot &slot, bool isActive) const;
 
     SwitcherController *controller_ = nullptr;
 
@@ -120,12 +130,22 @@ private:
     QGridLayout *pvwGridLayout_ = nullptr;
     std::vector<QPushButton *> pvwButtons_;
 
+    // DSK / Overlays quick-toggle section
+    QFrame *dskSection_ = nullptr;
+    QPushButton *dskClearAllButton_ = nullptr;
+    QLabel *dskEmptyLabel_ = nullptr;
+    QWidget *dskGridContainer_ = nullptr;
+    QGridLayout *dskGridLayout_ = nullptr;
+    std::vector<QPushButton *> dskButtons_;
+
     // Empty-state prompt
     QPushButton *emptyStateButton_ = nullptr;
 
-    // Transition controls
+    // Transition controls (CUT, AUTO, T-Bar, Transition, Duration)
     QPushButton *cutButton_ = nullptr;
     QPushButton *autoButton_ = nullptr;
+    QSlider *tbarSlider_ = nullptr;
+    QLabel *tbarPercentLabel_ = nullptr;
     QComboBox *transitionCombo_ = nullptr;
     QSpinBox *durationSpin_ = nullptr;
 
@@ -134,6 +154,8 @@ private:
 
     int currentColumns_ = 4;
     int currentMultiviewColumns_ = 2;
+    bool tbarInverted_ = false;
+    bool tbarCompletedThisDrag_ = false;
     bool shuttingDown_ = false;
 };
 

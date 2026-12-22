@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 #include <atomic>
 
@@ -20,6 +21,8 @@ class SwitcherController : public QObject {
     Q_OBJECT
 
 public:
+    static constexpr int kTBarMax = 1023; // OBS_TRANSITION_TBAR_MAX (0..1023)
+
     explicit SwitcherController(QObject *parent = nullptr);
     ~SwitcherController() override;
 
@@ -44,6 +47,10 @@ public:
     QString previewSourceName() const;
     QString programSourceName() const;
 
+    // DSK / Overlay state accessors
+    bool isOverlayActive(int index) const;
+    QVector<bool> overlayActiveStates() const;
+
     // OBS object enumeration helpers for UI dropdowns
     QStringList availableScenes() const;
     QStringList availableSourcesInScene(const QString &sceneName) const;
@@ -58,6 +65,16 @@ public slots:
     void cutToProgram(int index);
     void executeCut();
     void executeAuto();
+
+    // T-Bar manual transition controls
+    void setTBarPosition(int position);
+    void releaseTBar();
+    void triggerTBarComplete();
+
+    // DSK / Overlay quick toggles
+    void toggleOverlay(int index);
+    void setOverlayVisible(int index, bool visible);
+    void clearAllOverlays();
 
     // Configuration mutators (persist automatically and emit configChanged/stateChanged)
     void setMode(obs_switcher::SwitcherMode mode);
@@ -88,6 +105,7 @@ private:
 
     void syncObsPreviewFromState();
     void syncSourceModeVisibilityFromObs();
+    void syncOverlaysFromObs();
     bool setObsTransitionByName(const std::string &transitionName, int durationMs);
 
     SwitcherStateMachine machine_;

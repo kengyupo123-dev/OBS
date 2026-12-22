@@ -557,6 +557,80 @@ void testConfigDurationClampingAndModeSwitch()
     CHECK(!sm.isValidCameraIndex(-1));
 }
 
+// ============================================================================
+// DSK / Overlay Management Tests
+// ============================================================================
+
+void testOverlaySlotManagementAndActiveState()
+{
+    SwitcherConfig cfg = makeSceneConfig();
+    cfg.overlays = {
+        {"dsk-1", "Logo", "", "Station Logo", "#F59E0B"},
+        {"dsk-2", "Lower Third", "Overlays Scene", "Guest L3", ""},
+    };
+
+    SwitcherStateMachine sm(cfg);
+    CHECK_EQ(sm.config().overlays.size(), static_cast<size_t>(2));
+    CHECK_EQ(sm.state().overlayActive.size(), static_cast<size_t>(2));
+    CHECK(!sm.state().overlayActive[0]);
+    CHECK(!sm.state().overlayActive[1]);
+    CHECK(sm.isValidOverlayIndex(0));
+    CHECK(sm.isValidOverlayIndex(1));
+    CHECK(!sm.isValidOverlayIndex(-1));
+    CHECK(!sm.isValidOverlayIndex(2));
+
+    // Toggle active states
+    CHECK(sm.setOverlayActive(0, true));
+    CHECK(!sm.setOverlayActive(0, true)); // idempotent
+    CHECK(!sm.setOverlayActive(5, true)); // out of bounds
+    CHECK(sm.state().overlayActive[0]);
+    CHECK(!sm.state().overlayActive[1]);
+
+    // Add overlay -> overlayActive grows with false
+    sm.addOverlay({"dsk-3", "Ticker", "", "News Ticker", "#10B981"});
+    CHECK_EQ(sm.config().overlays.size(), static_cast<size_t>(3));
+    CHECK_EQ(sm.state().overlayActive.size(), static_cast<size_t>(3));
+    CHECK(!sm.state().overlayActive[2]);
+
+    // Update overlay
+    CHECK(sm.updateOverlay(1, {"dsk-2", "Guest Banner", "Overlays Scene", "Guest L3", "#3B82F6"}));
+    CHECK_EQ(sm.config().overlays[1].label, std::string("Guest Banner"));
+    CHECK(!sm.updateOverlay(-1, {}));
+    CHECK(!sm.updateOverlay(3, {}));
+
+    // Move overlay 0 (active=true) to index 2 -> active flag moves with it
+    CHECK(sm.moveOverlay(0, 2));
+    CHECK_EQ(sm.config().overlays[2].id, std::string("dsk-1"));
+    CHECK(!sm.state().overlayActive[0]);
+    CHECK(!sm.state().overlayActive[1]);
+    CHECK(sm.state().overlayActive[2]);
+    CHECK(sm.moveOverlay(1, 1));  // same index no-op
+    CHECK(!sm.moveOverlay(-1, 0));
+    CHECK(!sm.moveOverlay(0, 3));
+
+    // Remove overlay 1 -> active vector shrinks in lockstep
+    CHECK(sm.removeOverlay(1));
+    CHECK_EQ(sm.config().overlays.size(), static_cast<size_t>(2));
+    CHECK_EQ(sm.state().overlayActive.size(), static_cast<size_t>(2));
+    CHECK(!sm.state().overlayActive[0]);
+    CHECK(sm.state().overlayActive[1]);
+    CHECK(!sm.removeOverlay(-1));
+    CHECK(!sm.removeOverlay(2));
+
+    // Clear all overlays state
+    CHECK(sm.clearAllOverlaysState());
+    CHECK(!sm.state().overlayActive[0]);
+    CHECK(!sm.state().overlayActive[1]);
+    CHECK(!sm.clearAllOverlaysState()); // already all false
+
+    // SwitcherConfig::operator== includes overlays
+    SwitcherConfig cmpA = sm.config();
+    SwitcherConfig cmpB = cmpA;
+    CHECK(cmpA == cmpB);
+    cmpB.overlays[0].sourceName = "Changed Source";
+    CHECK(cmpA != cmpB);
+}
+
 } // namespace
 
 int main()
@@ -574,6 +648,7 @@ int main()
     RUN_TEST(testCameraSlotAddUpdateRemoveClamping);
     RUN_TEST(testCameraSlotMoveReorderingTracksIndices);
     RUN_TEST(testConfigDurationClampingAndModeSwitch);
+    RUN_TEST(testOverlaySlotManagementAndActiveState);
 
     std::cout << "\nSummary: " << (g_testsRun - g_testsFailed) << "/" << g_testsRun
               << " test suites passed.\n";

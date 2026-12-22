@@ -30,6 +30,8 @@ void SwitcherStateMachine::setConfig(const SwitcherConfig &config)
     } else {
         clampStateIndices();
     }
+
+    state_.overlayActive.assign(config_.overlays.size(), false);
 }
 
 void SwitcherStateMachine::setMode(SwitcherMode mode)
@@ -140,6 +142,88 @@ bool SwitcherStateMachine::moveCamera(int fromIndex, int toIndex)
     adjustIndex(state_.programIndex);
     adjustIndex(state_.previewIndex);
     return true;
+}
+
+void SwitcherStateMachine::addOverlay(const OverlaySlot &slot)
+{
+    config_.overlays.push_back(slot);
+    state_.overlayActive.push_back(false);
+}
+
+bool SwitcherStateMachine::removeOverlay(int index)
+{
+    if (!isValidOverlayIndex(index)) {
+        return false;
+    }
+    config_.overlays.erase(config_.overlays.begin() + index);
+    if (static_cast<size_t>(index) < state_.overlayActive.size()) {
+        state_.overlayActive.erase(state_.overlayActive.begin() + index);
+    }
+    return true;
+}
+
+bool SwitcherStateMachine::updateOverlay(int index, const OverlaySlot &slot)
+{
+    if (!isValidOverlayIndex(index)) {
+        return false;
+    }
+    config_.overlays[static_cast<size_t>(index)] = slot;
+    return true;
+}
+
+bool SwitcherStateMachine::moveOverlay(int fromIndex, int toIndex)
+{
+    if (!isValidOverlayIndex(fromIndex) || !isValidOverlayIndex(toIndex)) {
+        return false;
+    }
+    if (fromIndex == toIndex) {
+        return true;
+    }
+
+    OverlaySlot movedSlot = std::move(config_.overlays[static_cast<size_t>(fromIndex)]);
+    config_.overlays.erase(config_.overlays.begin() + fromIndex);
+    config_.overlays.insert(config_.overlays.begin() + toIndex, std::move(movedSlot));
+
+    if (state_.overlayActive.size() == config_.overlays.size()) {
+        const bool movedActive = state_.overlayActive[static_cast<size_t>(fromIndex)];
+        state_.overlayActive.erase(state_.overlayActive.begin() + fromIndex);
+        state_.overlayActive.insert(state_.overlayActive.begin() + toIndex, movedActive);
+    } else {
+        state_.overlayActive.assign(config_.overlays.size(), false);
+    }
+    return true;
+}
+
+bool SwitcherStateMachine::setOverlayActive(int index, bool active)
+{
+    if (!isValidOverlayIndex(index)) {
+        return false;
+    }
+    if (state_.overlayActive.size() != config_.overlays.size()) {
+        state_.overlayActive.assign(config_.overlays.size(), false);
+    }
+    const size_t idx = static_cast<size_t>(index);
+    if (state_.overlayActive[idx] == active) {
+        return false;
+    }
+    state_.overlayActive[idx] = active;
+    return true;
+}
+
+bool SwitcherStateMachine::clearAllOverlaysState()
+{
+    if (state_.overlayActive.size() != config_.overlays.size()) {
+        state_.overlayActive.assign(config_.overlays.size(), false);
+        return false;
+    }
+    bool changed = false;
+    for (size_t i = 0; i < state_.overlayActive.size(); ++i) {
+        if (state_.overlayActive[i]) {
+            state_.overlayActive[i] = false;
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 SwitchAction SwitcherStateMachine::selectPreview(int index)
@@ -329,6 +413,11 @@ bool SwitcherStateMachine::syncExternalSourceVisibility(const std::string &visib
 bool SwitcherStateMachine::isValidCameraIndex(int index) const
 {
     return index >= 0 && static_cast<size_t>(index) < config_.cameras.size();
+}
+
+bool SwitcherStateMachine::isValidOverlayIndex(int index) const
+{
+    return index >= 0 && static_cast<size_t>(index) < config_.overlays.size();
 }
 
 int SwitcherStateMachine::findCameraByTarget(const std::string &targetName) const

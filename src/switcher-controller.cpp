@@ -9,6 +9,7 @@
 #include <QPointer>
 #include <QThread>
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -201,6 +202,21 @@ obs_switcher::PreviewLayout previewLayoutFromString(const char *str)
     return obs_switcher::PreviewLayout::PvwPgm;
 }
 
+ObsSourcePtr resolveOverlaySceneSource(const obs_switcher::OverlaySlot &slot,
+                                       const obs_switcher::SwitcherConfig &cfg)
+{
+    if (!slot.sceneName.empty()) {
+        return ObsSourcePtr(obs_get_source_by_name(slot.sceneName.c_str()));
+    }
+    if (cfg.mode == obs_switcher::SwitcherMode::Source) {
+        if (cfg.targetSceneName.empty()) {
+            return nullptr;
+        }
+        return ObsSourcePtr(obs_get_source_by_name(cfg.targetSceneName.c_str()));
+    }
+    return ObsSourcePtr(obs_frontend_get_current_scene());
+}
+
 } // namespace
 
 namespace obs_switcher {
@@ -302,6 +318,31 @@ bool SwitcherController::loadConfig()
         }
     }
 
+    ObsDataArrayPtr overlaysArr(obs_data_get_array(root.get(), "overlays"));
+    if (overlaysArr) {
+        const size_t count = obs_data_array_count(overlaysArr.get());
+        loaded.overlays.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            ObsDataPtr item(obs_data_array_item(overlaysArr.get(), i));
+            if (!item) {
+                continue;
+            }
+            OverlaySlot slot;
+            const char *id = obs_data_get_string(item.get(), "id");
+            const char *label = obs_data_get_string(item.get(), "label");
+            const char *sceneName = obs_data_get_string(item.get(), "scene_name");
+            const char *sourceName = obs_data_get_string(item.get(), "source_name");
+            const char *accentColor = obs_data_get_string(item.get(), "accent_color");
+
+            slot.id = id ? id : "";
+            slot.label = label ? label : "";
+            slot.sceneName = sceneName ? sceneName : "";
+            slot.sourceName = sourceName ? sourceName : "";
+            slot.accentColor = accentColor ? accentColor : "";
+            loaded.overlays.push_back(std::move(slot));
+        }
+    }
+
     machine_.setConfig(loaded);
     emit configChanged(machine_.config());
     emit stateChanged(machine_.state());
@@ -349,6 +390,23 @@ bool SwitcherController::saveConfig() const
         obs_data_set_array(root.get(), "cameras", camerasArr.get());
     }
 
+    ObsDataArrayPtr overlaysArr(obs_data_array_create());
+    if (overlaysArr) {
+        for (const auto &slot : cfg.overlays) {
+            ObsDataPtr item(obs_data_create());
+            if (!item) {
+                continue;
+            }
+            obs_data_set_string(item.get(), "id", slot.id.c_str());
+            obs_data_set_string(item.get(), "label", slot.label.c_str());
+            obs_data_set_string(item.get(), "scene_name", slot.sceneName.c_str());
+            obs_data_set_string(item.get(), "source_name", slot.sourceName.c_str());
+            obs_data_set_string(item.get(), "accent_color", slot.accentColor.c_str());
+            obs_data_array_push_back(overlaysArr.get(), item.get());
+        }
+        obs_data_set_array(root.get(), "overlays", overlaysArr.get());
+    }
+
     return obs_data_save_json_safe(root.get(), configPath.get(), "tmp", "bak");
 }
 
@@ -368,6 +426,27 @@ QString SwitcherController::previewSourceName() const
 QString SwitcherController::programSourceName() const
 {
     return cameraTargetName(machine_.state().programIndex);
+}
+
+bool SwitcherController::isOverlayActive(int index) const
+{
+    if (!machine_.isValidOverlayIndex(index)) {
+        return false;
+    }
+    const auto &active = machine_.state().overlayActive;
+    const size_t idx = static_cast<size_t>(index);
+    return idx < active.size() ? active[idx] : false;
+}
+
+QVector<bool> SwitcherController::overlayActiveStates() const
+{
+    const auto &active = machine_.state().overlayActive;
+    QVector<bool> result;
+    result.reserve(static_cast<qsizetype>(active.size()));
+    for (bool v : active) {
+        result.append(v);
+    }
+    return result;
 }
 
 QStringList SwitcherController::availableScenes() const
@@ -452,6 +531,9 @@ void SwitcherController::cutToProgram(int index)
 {
     const SwitchAction action = machine_.cutToProgram(index);
     executeAction(action);
+    if (!action.isNoOp() && !machine_.config().overlays.empty()) {
+        syncOverlaysFromObs();
+    }
     emit stateChanged(machine_.state());
 }
 
@@ -459,6 +541,9 @@ void SwitcherController::executeCut()
 {
     const SwitchAction action = machine_.executeCut();
     executeAction(action);
+    if (!action.isNoOp() && !machine_.config().overlays.empty()) {
+        syncOverlaysFromObs();
+    }
     emit stateChanged(machine_.state());
 }
 
@@ -466,6 +551,117 @@ void SwitcherController::executeAuto()
 {
     const SwitchAction action = machine_.executeAuto();
     executeAction(action);
+    if (!action.isNoOp() && !machine_.config().overlays.empty()) {
+        syncOverlaysFromObs();
+    }
+    emit stateChanged(machine_.state());
+}
+
+void SwitcherController::setTBarPosition(int position)
+{
+    if (shuttingDown_.load()) {
+        return;
+    }
+
+    const int clamped = std::clamp(position, 0, kTBarMax);
+    if (machine_.config().mode == SwitcherMode::Scene &&
+        obs_frontend_preview_program_mode_active()) {
+        obs_frontend_set_tbar_position(clamped);
+    }
+}
+
+void SwitcherController::releaseTBar()
+{
+    if (shuttingDown_.load()) {
+        return;
+    }
+
+    if (machine_.config().mode == SwitcherMode::Scene &&
+        obs_frontend_preview_program_mode_active()) {
+        obs_frontend_release_tbar();
+        syncFromObs();
+    }
+}
+
+void SwitcherController::triggerTBarComplete()
+{
+    if (shuttingDown_.load()) {
+        return;
+    }
+    executeAuto();
+}
+
+void SwitcherController::toggleOverlay(int index)
+{
+    if (!machine_.isValidOverlayIndex(index)) {
+        return;
+    }
+    setOverlayVisible(index, !isOverlayActive(index));
+}
+
+void SwitcherController::setOverlayVisible(int index, bool visible)
+{
+    if (shuttingDown_.load() || !machine_.isValidOverlayIndex(index)) {
+        return;
+    }
+
+    const SwitcherConfig &cfg = machine_.config();
+    const OverlaySlot &slot = cfg.overlays[static_cast<size_t>(index)];
+    if (slot.sourceName.empty()) {
+        return;
+    }
+
+    ObsSourcePtr sceneSource = resolveOverlaySceneSource(slot, cfg);
+    if (!sceneSource) {
+        blog(LOG_WARNING, "[obs-camera-switcher] Overlay scene not found for DSK '%s'",
+             slot.label.c_str());
+        return;
+    }
+
+    // Borrowed pointer: valid while sceneSource is alive; do not call obs_scene_release.
+    obs_scene_t *scene = obs_scene_from_source(sceneSource.get());
+    if (!scene) {
+        return;
+    }
+
+    obs_sceneitem_t *item = obs_scene_find_source_recursive(scene, slot.sourceName.c_str());
+    if (!item) {
+        blog(LOG_WARNING, "[obs-camera-switcher] Overlay source '%s' not found in scene",
+             slot.sourceName.c_str());
+        return;
+    }
+
+    obs_sceneitem_set_visible(item, visible);
+    machine_.setOverlayActive(index, visible);
+    emit stateChanged(machine_.state());
+}
+
+void SwitcherController::clearAllOverlays()
+{
+    if (shuttingDown_.load()) {
+        return;
+    }
+
+    const SwitcherConfig &cfg = machine_.config();
+    for (const auto &slot : cfg.overlays) {
+        if (slot.sourceName.empty()) {
+            continue;
+        }
+        ObsSourcePtr sceneSource = resolveOverlaySceneSource(slot, cfg);
+        if (!sceneSource) {
+            continue;
+        }
+        obs_scene_t *scene = obs_scene_from_source(sceneSource.get());
+        if (!scene) {
+            continue;
+        }
+        obs_sceneitem_t *item = obs_scene_find_source_recursive(scene, slot.sourceName.c_str());
+        if (item) {
+            obs_sceneitem_set_visible(item, false);
+        }
+    }
+
+    machine_.clearAllOverlaysState();
     emit stateChanged(machine_.state());
 }
 
@@ -558,6 +754,8 @@ void SwitcherController::syncFromObs()
         syncSourceModeVisibilityFromObs();
     }
 
+    syncOverlaysFromObs();
+
     if (studioChanged) {
         emit studioModeChanged(studioActive);
     }
@@ -622,7 +820,9 @@ void SwitcherController::handleFrontendEventOnMainThread(int event)
         }
         ObsSourcePtr cur(obs_frontend_get_current_scene());
         const char *name = cur ? obs_source_get_name(cur.get()) : "";
-        if (machine_.syncExternalProgramScene(name ? name : "")) {
+        const bool pgmChanged = machine_.syncExternalProgramScene(name ? name : "");
+        syncOverlaysFromObs();
+        if (pgmChanged || !machine_.config().overlays.empty()) {
             emit stateChanged(machine_.state());
         }
         break;
@@ -875,6 +1075,35 @@ void SwitcherController::syncSourceModeVisibilityFromObs()
     machine_.syncExternalSourceVisibility("");
 }
 
+void SwitcherController::syncOverlaysFromObs()
+{
+    if (shuttingDown_.load()) {
+        return;
+    }
+
+    const SwitcherConfig &cfg = machine_.config();
+    for (size_t i = 0; i < cfg.overlays.size(); ++i) {
+        const OverlaySlot &slot = cfg.overlays[i];
+        bool isVisible = false;
+
+        if (!slot.sourceName.empty()) {
+            ObsSourcePtr sceneSource = resolveOverlaySceneSource(slot, cfg);
+            if (sceneSource) {
+                obs_scene_t *scene = obs_scene_from_source(sceneSource.get());
+                if (scene) {
+                    obs_sceneitem_t *item =
+                        obs_scene_find_source_recursive(scene, slot.sourceName.c_str());
+                    if (item) {
+                        isVisible = obs_sceneitem_visible(item);
+                    }
+                }
+            }
+        }
+
+        machine_.setOverlayActive(static_cast<int>(i), isVisible);
+    }
+}
+
 bool SwitcherController::setObsTransitionByName(const std::string &transitionName, int durationMs)
 {
     obs_frontend_set_transition_duration(SwitcherStateMachine::clampDurationMs(durationMs));
@@ -898,32 +1127,6 @@ bool SwitcherController::setObsTransitionByName(const std::string &transitionNam
         }
     }
     return false;
-}
-
-const char *previewLayoutToString(obs_switcher::PreviewLayout layout)
-{
-    switch (layout) {
-    case obs_switcher::PreviewLayout::Off:
-        return "off";
-    case obs_switcher::PreviewLayout::Multiview:
-        return "multiview";
-    case obs_switcher::PreviewLayout::PvwPgm:
-    default:
-        return "pvw_pgm";
-    }
-}
-
-obs_switcher::PreviewLayout previewLayoutFromString(const char *str)
-{
-    if (str) {
-        if (std::strcmp(str, "off") == 0) {
-            return obs_switcher::PreviewLayout::Off;
-        }
-        if (std::strcmp(str, "multiview") == 0) {
-            return obs_switcher::PreviewLayout::Multiview;
-        }
-    }
-    return obs_switcher::PreviewLayout::PvwPgm;
 }
 
 } // namespace obs_switcher

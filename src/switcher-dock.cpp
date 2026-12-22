@@ -16,6 +16,7 @@
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSizePolicy>
+#include <QSlider>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -32,6 +33,8 @@ constexpr int kMaxColumns = 8;
 constexpr int kMinMultiviewCardWidth = 176;
 constexpr int kMinMultiviewColumns = 1;
 constexpr int kMaxMultiviewColumns = 4;
+
+constexpr int kTBarEndStopThreshold = 1010;
 
 QString buildDockStylesheet() {
     return QStringLiteral(
@@ -77,6 +80,30 @@ QString buildDockStylesheet() {
         "  font-size: 11px;"
         "  letter-spacing: 1px;"
         "}"
+        "QLabel#BusBadgeDsk {"
+        "  background-color: #b45309;"
+        "  color: #ffffff;"
+        "  border-radius: 4px;"
+        "  padding: 2px 8px;"
+        "  font-weight: 800;"
+        "  font-size: 11px;"
+        "  letter-spacing: 1px;"
+        "}"
+        "QLabel#TBarBadge {"
+        "  background-color: #2d323e;"
+        "  color: #cfd5df;"
+        "  border: 1px solid #454d5e;"
+        "  border-radius: 4px;"
+        "  padding: 2px 6px;"
+        "  font-weight: 800;"
+        "  font-size: 10px;"
+        "  letter-spacing: 0.8px;"
+        "}"
+        "QLabel#TBarPercent {"
+        "  color: #e6e8ec;"
+        "  font-weight: 700;"
+        "  font-size: 11px;"
+        "}"
         "QLabel#BusStatusLabel {"
         "  color: #9aa3b2;"
         "  font-size: 11px;"
@@ -86,6 +113,12 @@ QString buildDockStylesheet() {
         "  color: #a9b2c0;"
         "  font-size: 11px;"
         "  font-weight: 600;"
+        "}"
+        "QLabel#DskEmptyLabel {"
+        "  color: #7c8596;"
+        "  font-size: 11px;"
+        "  font-style: italic;"
+        "  padding: 2px 0;"
         "}"
         "QComboBox, QSpinBox {"
         "  background-color: #2a2e37;"
@@ -102,18 +135,45 @@ QString buildDockStylesheet() {
         "QComboBox:focus, QSpinBox:focus {"
         "  border-color: #5b9bd5;"
         "}"
-        "QPushButton#SettingsButton {"
+        "QSlider#TBarSlider::groove:horizontal {"
+        "  height: 10px;"
+        "  background-color: #14161a;"
+        "  border: 1px solid #3c4250;"
+        "  border-radius: 5px;"
+        "}"
+        "QSlider#TBarSlider::handle:horizontal {"
+        "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+        "    stop:0 #f1f5f9, stop:0.45 #94a3b8, stop:0.5 #dc2626, stop:1 #64748b);"
+        "  border: 1px solid #e2e8f0;"
+        "  width: 24px;"
+        "  height: 22px;"
+        "  margin: -7px 0;"
+        "  border-radius: 4px;"
+        "}"
+        "QSlider#TBarSlider::handle:horizontal:hover {"
+        "  border-color: #f87171;"
+        "}"
+        "QSlider#TBarSlider::handle:horizontal:disabled {"
+        "  background-color: #3a3f4b;"
+        "  border-color: #4b5263;"
+        "}"
+        "QPushButton#SettingsButton, QPushButton#ClearAllDskButton {"
         "  background-color: #2b303a;"
         "  color: #dfe3ea;"
         "  border: 1px solid #3f4654;"
         "  border-radius: 4px;"
-        "  padding: 4px 10px;"
+        "  padding: 3px 9px;"
         "  font-weight: 600;"
-        "  font-size: 12px;"
+        "  font-size: 11px;"
         "}"
-        "QPushButton#SettingsButton:hover {"
+        "QPushButton#SettingsButton:hover, QPushButton#ClearAllDskButton:hover {"
         "  background-color: #363c49;"
         "  border-color: #566073;"
+        "}"
+        "QPushButton#ClearAllDskButton:disabled {"
+        "  background-color: #22252c;"
+        "  color: #5b6373;"
+        "  border-color: #2e323b;"
         "}"
         "QPushButton#CutButton {"
         "  background-color: #3a3f4b;"
@@ -123,7 +183,7 @@ QString buildDockStylesheet() {
         "  font-weight: 800;"
         "  font-size: 14px;"
         "  letter-spacing: 1px;"
-        "  min-height: 40px;"
+        "  min-height: 38px;"
         "  min-width: 78px;"
         "}"
         "QPushButton#CutButton:hover {"
@@ -142,7 +202,7 @@ QString buildDockStylesheet() {
         "  font-weight: 800;"
         "  font-size: 14px;"
         "  letter-spacing: 1px;"
-        "  min-height: 40px;"
+        "  min-height: 38px;"
         "  min-width: 78px;"
         "}"
         "QPushButton#AutoButton:hover {"
@@ -179,7 +239,7 @@ SwitcherDock::SwitcherDock(SwitcherController *controller, QWidget *parent)
     : QFrame(parent), controller_(controller) {
     setObjectName(QStringLiteral("SwitcherDockRoot"));
     setFocusPolicy(Qt::StrongFocus);
-    setMinimumSize(300, 280);
+    setMinimumSize(300, 300);
 
     setupUi();
     setupShortcuts();
@@ -234,7 +294,7 @@ void SwitcherDock::setupUi() {
     settingsButton_ =
         new QPushButton(QString::fromUtf8("\xE2\x9A\x99 ") + tr("Settings"), headerBar);
     settingsButton_->setObjectName(QStringLiteral("SettingsButton"));
-    settingsButton_->setToolTip(tr("Configure camera slots and switcher settings (Ctrl+,)"));
+    settingsButton_->setToolTip(tr("Configure camera slots, overlays, and settings (Ctrl+,)"));
     settingsButton_->setCursor(Qt::PointingHandCursor);
 
     headerTopRow->addWidget(modeCombo_, 1);
@@ -258,7 +318,7 @@ void SwitcherDock::setupUi() {
     rootLayout->addWidget(headerBar);
 
     // -------------------------------------------------------------------------
-    // Scrollable Body: Live Video Preview + Camera Buses (PGM + PVW)
+    // Scrollable Body: Live Video Preview + Camera Buses + DSK / Overlays
     // -------------------------------------------------------------------------
     auto *scrollArea = new QScrollArea(this);
     scrollArea->setWidgetResizable(true);
@@ -283,7 +343,6 @@ void SwitcherDock::setupUi() {
     pvwPgmLayout->setContentsMargins(0, 0, 0, 0);
     pvwPgmLayout->setSpacing(8);
 
-    // Left: PREVIEW monitor
     pvwMonitorFrame_ = new QFrame(pvwPgmContainer_);
     pvwMonitorFrame_->setObjectName(QStringLiteral("PvwMonitorFrame"));
     auto *pvwMonVBox = new QVBoxLayout(pvwMonitorFrame_);
@@ -304,7 +363,6 @@ void SwitcherDock::setupUi() {
     pvwPreviewWidget_->setToolTip(tr("Live Preview monitor"));
     pvwMonVBox->addWidget(pvwPreviewWidget_, 1);
 
-    // Right: PROGRAM monitor
     pgmMonitorFrame_ = new QFrame(pvwPgmContainer_);
     pgmMonitorFrame_->setObjectName(QStringLiteral("PgmMonitorFrame"));
     auto *pgmMonVBox = new QVBoxLayout(pgmMonitorFrame_);
@@ -396,13 +454,45 @@ void SwitcherDock::setupUi() {
     pvwVBox->addWidget(pvwGridContainer_);
 
     busesLayout->addWidget(pvwSection_);
+
+    // DSK / Overlays Quick-Toggle Section
+    dskSection_ = new QFrame(busesHost);
+    dskSection_->setObjectName(QStringLiteral("BusSection"));
+    auto *dskVBox = new QVBoxLayout(dskSection_);
+    dskVBox->setContentsMargins(8, 6, 8, 8);
+    dskVBox->setSpacing(6);
+
+    auto *dskHeader = new QHBoxLayout();
+    auto *dskBadge = new QLabel(tr("DSK / OVERLAYS"), dskSection_);
+    dskBadge->setObjectName(QStringLiteral("BusBadgeDsk"));
+    dskClearAllButton_ = new QPushButton(tr("CLEAR ALL"), dskSection_);
+    dskClearAllButton_->setObjectName(QStringLiteral("ClearAllDskButton"));
+    dskClearAllButton_->setCursor(Qt::PointingHandCursor);
+    dskClearAllButton_->setToolTip(tr("Hide all configured DSK / Overlay sources"));
+    dskHeader->addWidget(dskBadge);
+    dskHeader->addStretch(1);
+    dskHeader->addWidget(dskClearAllButton_);
+    dskVBox->addLayout(dskHeader);
+
+    dskEmptyLabel_ = new QLabel(
+        tr("No overlays configured — add in Settings -> DSK / Overlays"), dskSection_);
+    dskEmptyLabel_->setObjectName(QStringLiteral("DskEmptyLabel"));
+    dskVBox->addWidget(dskEmptyLabel_);
+
+    dskGridContainer_ = new QWidget(dskSection_);
+    dskGridLayout_ = new QGridLayout(dskGridContainer_);
+    dskGridLayout_->setContentsMargins(0, 0, 0, 0);
+    dskGridLayout_->setSpacing(6);
+    dskVBox->addWidget(dskGridContainer_);
+
+    busesLayout->addWidget(dskSection_);
     busesLayout->addStretch(1);
 
     scrollArea->setWidget(busesHost);
     rootLayout->addWidget(scrollArea, 1);
 
     // -------------------------------------------------------------------------
-    // Transition Controls Bar: CUT, AUTO, Transition dropdown, Duration spinbox
+    // Transition Controls Bar: CUT, AUTO, T-Bar Fader, Transition, Duration
     // -------------------------------------------------------------------------
     auto *transitionBar = new QFrame(this);
     transitionBar->setObjectName(QStringLiteral("TransitionBar"));
@@ -428,6 +518,30 @@ void SwitcherDock::setupUi() {
     actionButtonsRow->addWidget(autoButton_, 1);
     transVBox->addLayout(actionButtonsRow);
 
+    // T-Bar Manual Transition Fader row
+    auto *tbarRow = new QHBoxLayout();
+    tbarRow->setSpacing(8);
+
+    auto *tbarBadge = new QLabel(tr("T-BAR"), transitionBar);
+    tbarBadge->setObjectName(QStringLiteral("TBarBadge"));
+
+    tbarSlider_ = new QSlider(Qt::Horizontal, transitionBar);
+    tbarSlider_->setObjectName(QStringLiteral("TBarSlider"));
+    tbarSlider_->setRange(0, SwitcherController::kTBarMax);
+    tbarSlider_->setValue(0);
+    tbarSlider_->setTracking(true);
+    tbarSlider_->setCursor(Qt::OpenHandCursor);
+
+    tbarPercentLabel_ = new QLabel(QStringLiteral("0%"), transitionBar);
+    tbarPercentLabel_->setObjectName(QStringLiteral("TBarPercent"));
+    tbarPercentLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    tbarPercentLabel_->setFixedWidth(36);
+
+    tbarRow->addWidget(tbarBadge);
+    tbarRow->addWidget(tbarSlider_, 1);
+    tbarRow->addWidget(tbarPercentLabel_);
+    transVBox->addLayout(tbarRow);
+
     auto *transSettingsRow = new QHBoxLayout();
     transSettingsRow->setSpacing(6);
 
@@ -435,7 +549,7 @@ void SwitcherDock::setupUi() {
     transLabel->setObjectName(QStringLiteral("FieldLabel"));
 
     transitionCombo_ = new QComboBox(transitionBar);
-    transitionCombo_->setToolTip(tr("Transition effect used by AUTO"));
+    transitionCombo_->setToolTip(tr("Transition effect used by AUTO and T-Bar"));
     transitionCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 
     durationSpin_ = new QSpinBox(transitionBar);
@@ -468,6 +582,18 @@ void SwitcherDock::setupUi() {
             this, &SwitcherDock::onTransitionComboChanged);
     connect(durationSpin_, &QSpinBox::valueChanged,
             this, &SwitcherDock::onDurationChanged);
+    connect(tbarSlider_, &QSlider::sliderPressed,
+            this, &SwitcherDock::onTBarPressed);
+    connect(tbarSlider_, &QSlider::valueChanged,
+            this, &SwitcherDock::onTBarValueChanged);
+    connect(tbarSlider_, &QSlider::sliderReleased,
+            this, &SwitcherDock::onTBarReleased);
+
+    connect(dskClearAllButton_, &QPushButton::clicked, this, [this]() {
+        if (controller_) {
+            controller_->clearAllOverlays();
+        }
+    });
 
     connect(cutButton_, &QPushButton::clicked, this, [this]() {
         if (controller_) {
@@ -565,6 +691,7 @@ void SwitcherDock::resizeEvent(QResizeEvent *event) {
     if (cols != currentColumns_) {
         currentColumns_ = cols;
         reflowBusGrids(currentColumns_);
+        reflowDskGrid(currentColumns_);
     }
     const int mvCols = computeMultiviewColumnCount(availWidth);
     if (mvCols != currentMultiviewColumns_) {
@@ -594,11 +721,14 @@ void SwitcherDock::refreshAllFromController() {
     updateHeaderControls();
     updateTransitionControls();
     rebuildCameraBuses();
+    rebuildDskButtons();
     rebuildMultiviewCards();
     updatePreviewLayoutVisibility();
     updateStudioModeBadge(controller_ ? controller_->isStudioModeEnabled() : false);
+    updateTBarTooltip();
     updatePreviewSources();
     updateTallyHighlights();
+    updateDskHighlights();
 }
 
 void SwitcherDock::onStateChanged(const SwitcherState &state) {
@@ -606,8 +736,10 @@ void SwitcherDock::onStateChanged(const SwitcherState &state) {
         return;
     }
     updateStudioModeBadge(state.studioModeEnabled);
+    updateTBarTooltip();
     updatePreviewSources();
     updateTallyHighlights();
+    updateDskHighlights();
 }
 
 void SwitcherDock::onConfigChanged(const SwitcherConfig &) {
@@ -617,10 +749,13 @@ void SwitcherDock::onConfigChanged(const SwitcherConfig &) {
     updateHeaderControls();
     updateTransitionControls();
     rebuildCameraBuses();
+    rebuildDskButtons();
     rebuildMultiviewCards();
     updatePreviewLayoutVisibility();
+    updateTBarTooltip();
     updatePreviewSources();
     updateTallyHighlights();
+    updateDskHighlights();
 }
 
 void SwitcherDock::onObsListsChanged() {
@@ -635,6 +770,7 @@ void SwitcherDock::onObsListsChanged() {
 
 void SwitcherDock::onStudioModeChanged(bool enabled) {
     updateStudioModeBadge(enabled);
+    updateTBarTooltip();
 }
 
 void SwitcherDock::refreshObsDropdowns() {
@@ -789,6 +925,105 @@ void SwitcherDock::updateTransitionControls() {
     const bool hasCameras = !cfg.cameras.empty();
     cutButton_->setEnabled(hasCameras);
     autoButton_->setEnabled(hasCameras);
+    tbarSlider_->setEnabled(hasCameras);
+}
+
+void SwitcherDock::updateTBarTooltip() {
+    if (!tbarSlider_) {
+        return;
+    }
+    const bool isLiveStudioTBar =
+        controller_ &&
+        controller_->mode() == SwitcherMode::Scene &&
+        controller_->isStudioModeEnabled();
+
+    if (isLiveStudioTBar) {
+        tbarSlider_->setToolTip(
+            tr("Manual T-Bar Fader (Live Studio Mode): drag end-to-end to blend "
+               "Preview into Program in real time; direction flips after each transition"));
+    } else {
+        tbarSlider_->setToolTip(
+            tr("Manual T-Bar Fader (End-Stop Trigger): drag to the opposite end to "
+               "trigger AUTO transition (enable OBS Studio Mode in Scene Mode for live scrub)"));
+    }
+}
+
+void SwitcherDock::snapTBarToRestingEnd() {
+    if (!tbarSlider_) {
+        return;
+    }
+    QSignalBlocker blocker(tbarSlider_);
+    tbarSlider_->setValue(tbarInverted_ ? SwitcherController::kTBarMax : 0);
+    if (tbarPercentLabel_) {
+        tbarPercentLabel_->setText(QStringLiteral("0%"));
+    }
+}
+
+void SwitcherDock::onTBarPressed() {
+    tbarCompletedThisDrag_ = false;
+}
+
+void SwitcherDock::onTBarValueChanged(int value) {
+    if (!controller_ || shuttingDown_) {
+        return;
+    }
+
+    const int effectivePos =
+        tbarInverted_ ? (SwitcherController::kTBarMax - value) : value;
+    const int clampedPos = std::clamp(effectivePos, 0, SwitcherController::kTBarMax);
+    const int pct = (clampedPos * 100) / SwitcherController::kTBarMax;
+
+    if (tbarPercentLabel_) {
+        tbarPercentLabel_->setText(QStringLiteral("%1%").arg(pct));
+    }
+
+    const bool isLiveStudioTBar =
+        (controller_->mode() == SwitcherMode::Scene &&
+         controller_->isStudioModeEnabled());
+
+    if (isLiveStudioTBar) {
+        if (tbarCompletedThisDrag_) {
+            return;
+        }
+        controller_->setTBarPosition(clampedPos);
+        if (clampedPos >= SwitcherController::kTBarMax) {
+            tbarCompletedThisDrag_ = true;
+            tbarInverted_ = !tbarInverted_;
+            if (tbarPercentLabel_) {
+                tbarPercentLabel_->setText(QStringLiteral("0%"));
+            }
+        }
+    } else {
+        if (!tbarCompletedThisDrag_ && clampedPos >= kTBarEndStopThreshold) {
+            tbarCompletedThisDrag_ = true;
+            tbarInverted_ = !tbarInverted_;
+            snapTBarToRestingEnd();
+            controller_->triggerTBarComplete();
+        }
+    }
+}
+
+void SwitcherDock::onTBarReleased() {
+    if (!controller_ || shuttingDown_) {
+        return;
+    }
+
+    const bool isLiveStudioTBar =
+        (controller_->mode() == SwitcherMode::Scene &&
+         controller_->isStudioModeEnabled());
+
+    if (isLiveStudioTBar) {
+        controller_->releaseTBar();
+    }
+
+    if (!tbarCompletedThisDrag_) {
+        snapTBarToRestingEnd();
+    } else {
+        // Ensure resting end matches the newly inverted direction cleanly
+        snapTBarToRestingEnd();
+    }
+
+    tbarCompletedThisDrag_ = false;
 }
 
 void SwitcherDock::clearMultiviewCards() {
@@ -1063,6 +1298,67 @@ void SwitcherDock::rebuildCameraBuses() {
     reflowBusGrids(currentColumns_);
 }
 
+void SwitcherDock::rebuildDskButtons() {
+    for (QPushButton *btn : dskButtons_) {
+        dskGridLayout_->removeWidget(btn);
+        btn->hide();
+        btn->deleteLater();
+    }
+    dskButtons_.clear();
+
+    if (!controller_) {
+        dskEmptyLabel_->setVisible(true);
+        dskGridContainer_->setVisible(false);
+        dskClearAllButton_->setEnabled(false);
+        return;
+    }
+
+    const auto &overlays = controller_->config().overlays;
+    const bool isEmpty = overlays.empty();
+    dskEmptyLabel_->setVisible(isEmpty);
+    dskGridContainer_->setVisible(!isEmpty);
+    dskClearAllButton_->setEnabled(!isEmpty);
+
+    if (isEmpty) {
+        return;
+    }
+
+    dskButtons_.reserve(overlays.size());
+    for (size_t i = 0; i < overlays.size(); ++i) {
+        const int idx = static_cast<int>(i);
+        const OverlaySlot &slot = overlays[i];
+        const QString displayLabel =
+            !slot.label.empty()
+                ? QString::fromStdString(slot.label)
+                : tr("DSK %1").arg(idx + 1);
+        const QString sourceText = QString::fromStdString(slot.sourceName);
+        const QString sceneText =
+            slot.sceneName.empty()
+                ? tr("Active / Target Scene")
+                : QString::fromStdString(slot.sceneName);
+
+        auto *dskBtn = new QPushButton(displayLabel, dskGridContainer_);
+        dskBtn->setCheckable(true);
+        dskBtn->setCursor(Qt::PointingHandCursor);
+        dskBtn->setMinimumHeight(34);
+        dskBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        dskBtn->setToolTip(
+            tr("Toggle overlay '%1' (Source: %2 in %3)")
+                .arg(displayLabel,
+                     sourceText.isEmpty() ? tr("unassigned") : sourceText,
+                     sceneText));
+        connect(dskBtn, &QPushButton::clicked, this, [this, idx]() {
+            if (controller_) {
+                controller_->toggleOverlay(idx);
+            }
+        });
+        dskButtons_.push_back(dskBtn);
+    }
+
+    currentColumns_ = computeColumnCount(width() - 36);
+    reflowDskGrid(currentColumns_);
+}
+
 void SwitcherDock::reflowBusGrids(int columns) {
     const int cols = std::max(1, columns);
 
@@ -1079,6 +1375,18 @@ void SwitcherDock::reflowBusGrids(int columns) {
 
     reflow(pgmGridLayout_, pgmButtons_);
     reflow(pvwGridLayout_, pvwButtons_);
+}
+
+void SwitcherDock::reflowDskGrid(int columns) {
+    const int cols = std::max(1, columns);
+    for (QPushButton *btn : dskButtons_) {
+        dskGridLayout_->removeWidget(btn);
+    }
+    for (size_t i = 0; i < dskButtons_.size(); ++i) {
+        const int row = static_cast<int>(i) / cols;
+        const int col = static_cast<int>(i) % cols;
+        dskGridLayout_->addWidget(dskButtons_[i], row, col);
+    }
 }
 
 QString SwitcherDock::buildCameraButtonStyle(const CameraSlot &slot,
@@ -1143,6 +1451,76 @@ QString SwitcherDock::buildCameraButtonStyle(const CameraSlot &slot,
         "  background-color: #20242c;"
         "}")
         .arg(accentRule);
+}
+
+QString SwitcherDock::buildDskButtonStyle(const OverlaySlot &slot,
+                                          bool isActive) const {
+    const QColor accent(QString::fromStdString(slot.accentColor));
+    if (isActive) {
+        const QString borderCol =
+            accent.isValid() ? accent.name(QColor::HexRgb) : QStringLiteral("#fbbf24");
+        return QStringLiteral(
+            "QPushButton {"
+            "  background-color: #d97706;"
+            "  color: #ffffff;"
+            "  border: 2px solid %1;"
+            "  border-radius: 5px;"
+            "  padding: 5px 8px;"
+            "  font-weight: 800;"
+            "  font-size: 11px;"
+            "}"
+            "QPushButton:hover {"
+            "  background-color: #f59e0b;"
+            "}")
+            .arg(borderCol);
+    }
+
+    const QString accentRule =
+        accent.isValid()
+            ? QStringLiteral("border-top: 3px solid %1;")
+                  .arg(accent.name(QColor::HexRgb))
+            : QString();
+
+    return QStringLiteral(
+        "QPushButton {"
+        "  background-color: #282c35;"
+        "  color: #cbd2de;"
+        "  border: 1px solid #3c4351;"
+        "  %1"
+        "  border-radius: 5px;"
+        "  padding: 5px 8px;"
+        "  font-weight: 600;"
+        "  font-size: 11px;"
+        "}"
+        "QPushButton:hover {"
+        "  background-color: #343a46;"
+        "  border-color: #5a6478;"
+        "  %1"
+        "}")
+        .arg(accentRule);
+}
+
+void SwitcherDock::updateDskHighlights() {
+    if (!controller_) {
+        return;
+    }
+
+    const auto &overlays = controller_->config().overlays;
+    const auto &activeStates = controller_->state().overlayActive;
+
+    for (size_t i = 0; i < overlays.size() && i < dskButtons_.size(); ++i) {
+        const bool isActive = (i < activeStates.size()) ? activeStates[i] : false;
+        const QString baseLabel =
+            !overlays[i].label.empty()
+                ? QString::fromStdString(overlays[i].label)
+                : tr("DSK %1").arg(static_cast<int>(i) + 1);
+
+        QSignalBlocker blocker(dskButtons_[i]);
+        dskButtons_[i]->setChecked(isActive);
+        dskButtons_[i]->setText(
+            isActive ? (baseLabel + QStringLiteral("  ON")) : baseLabel);
+        dskButtons_[i]->setStyleSheet(buildDskButtonStyle(overlays[i], isActive));
+    }
 }
 
 void SwitcherDock::updateTallyHighlights() {

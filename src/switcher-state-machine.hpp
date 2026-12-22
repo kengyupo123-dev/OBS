@@ -32,6 +32,14 @@ public:
     bool updateCamera(int index, const CameraSlot &slot);
     bool moveCamera(int fromIndex, int toIndex);
 
+    // DSK / Overlay slot management (keeps state_.overlayActive sized to config_.overlays)
+    void addOverlay(const OverlaySlot &slot);
+    bool removeOverlay(int index);
+    bool updateOverlay(int index, const OverlaySlot &slot);
+    bool moveOverlay(int fromIndex, int toIndex);
+    bool setOverlayActive(int index, bool active);
+    bool clearAllOverlaysState();
+
     // Operator actions
     SwitchAction selectPreview(int index);
     SwitchAction cutToProgram(int index);
@@ -46,6 +54,7 @@ public:
 
     // Helpers
     bool isValidCameraIndex(int index) const;
+    bool isValidOverlayIndex(int index) const;
     int findCameraByTarget(const std::string &targetName) const;
     static int clampDurationMs(int durationMs);
 
