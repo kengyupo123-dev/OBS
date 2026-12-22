@@ -1,0 +1,71 @@
+name: Build Windows x64 (OBS Plugin & Unit Tests)
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  unit-tests:
+    name: Standalone Unit Tests (Windows x64)
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Unit Tests
+        run: cmake --preset windows-x64-tests
+
+      - name: Build Unit Tests
+        run: cmake --build --preset windows-x64-tests
+
+      - name: Run Unit Tests
+        run: ctest --preset windows-x64-tests --output-on-failure
+
+  build-plugin:
+    name: Build OBS Camera Switcher DLL (Windows x64)
+    runs-on: windows-2022
+    needs: unit-tests
+    env:
+      OBS_VERSION: "31.0.1"
+      OBS_DEPS_VERSION: "2024-09-12"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download OBS Studio SDK & Qt6 prebuilt dependencies
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force .deps | Out-Null
+          $depsUrl = "https://github.com/obsproject/obs-deps/releases/download/$($env:OBS_DEPS_VERSION)/windows-deps-$($env:OBS_DEPS_VERSION)-x64.zip"
+          $qt6Url  = "https://github.com/obsproject/obs-deps/releases/download/$($env:OBS_DEPS_VERSION)/windows-deps-qt6-$($env:OBS_DEPS_VERSION)-x64.zip"
+          $obsUrl  = "https://github.com/obsproject/obs-studio/releases/download/$($env:OBS_VERSION)/OBS-Studio-$($env:OBS_VERSION)-Windows-SDK-x64.zip"
+
+          Write-Host "Downloading obs-deps..."
+          Invoke-WebRequest -Uri $depsUrl -OutFile .deps/obs-deps.zip
+          Expand-Archive -Path .deps/obs-deps.zip -DestinationPath .deps/obs-deps-x64 -Force
+
+          Write-Host "Downloading obs-deps-qt6..."
+          Invoke-WebRequest -Uri $qt6Url -OutFile .deps/obs-deps-qt6.zip
+          Expand-Archive -Path .deps/obs-deps-qt6.zip -DestinationPath .deps/obs-deps-qt6-x64 -Force
+
+          Write-Host "Downloading OBS Studio SDK..."
+          Invoke-WebRequest -Uri $obsUrl -OutFile .deps/obs-studio-sdk.zip
+          Expand-Archive -Path .deps/obs-studio-sdk.zip -DestinationPath .deps/obs-studio-x64 -Force
+
+      - name: Configure Plugin
+        run: cmake --preset windows-x64
+
+      - name: Build Plugin (RelWithDebInfo)
+        run: cmake --build --preset windows-x64-relwithdebinfo
+
+      - name: Install Package Layout
+        run: cmake --install build_x64 --config RelWithDebInfo --prefix release/obs-camera-switcher
+
+      - name: Upload Windows x64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-camera-switcher-windows-x64
+          path: release/obs-camera-switcher/
