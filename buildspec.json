@@ -1,0 +1,49 @@
+{
+  "dependencies": {
+    "obs-studio": {
+      "version": "31.0.1",
+      "baseUrl": "https://github.com/obsproject/obs-studio/archive/refs/tags",
+      "label": "OBS Studio sources",
+      "hashes": {
+        "macos": "",
+        "windows-x64": ""
+      }
+    },
+    "prebuilt": {
+      "version": "2024-09-12",
+      "baseUrl": "https://github.com/obsproject/obs-deps/releases/download",
+      "label": "Pre-Built obs-deps",
+      "hashes": {
+        "macos": "",
+        "windows-x64": ""
+      }
+    },
+    "qt6": {
+      "version": "2024-09-12",
+      "baseUrl": "https://github.com/obsproject/obs-deps/releases/download",
+      "label": "Pre-Built Qt6",
+      "revision": {
+        "macos": "",
+        "windows-x64": ""
+      },
+      "hashes": {
+        "macos": "",
+        "windows-x64": ""
+      }
+    }
+  },
+  "platformConfig": {
+    "windows-x64": {
+      "qtVersion": 6
+    }
+  },
+  "name": "obs-camera-switcher",
+  "displayName": "OBS Camera Switcher",
+  "version": "1.0.0",
+  "author": "OBS Camera Switcher Contributors",
+  "website": "https://github.com/example/obs-camera-switcher",
+  "email": "noreply@example.com",
+  "uuids": {
+    "windowsApp": "8b7d5e41-2c9f-4a6b-9f31-1d4e6f7a8b90"
+  }
+}

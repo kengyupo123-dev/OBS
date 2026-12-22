@@ -1,0 +1,90 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-x64",
+      "displayName": "Windows x64 (VS 2022)",
+      "description": "Build OBS Camera Switcher plugin (.dll) and unit tests with Visual Studio 2022",
+      "generator": "Visual Studio 17 2022",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
+      "binaryDir": "${sourceDir}/build_x64",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "${sourceDir}/.deps/obs-deps-x64;${sourceDir}/.deps/obs-deps-qt6-x64;${sourceDir}/.deps/obs-studio-x64",
+        "BUILD_OBS_PLUGIN": "ON",
+        "BUILD_TESTS": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "windows-x64-ninja",
+      "displayName": "Windows x64 (Ninja)",
+      "description": "Build OBS Camera Switcher plugin (.dll) and unit tests with Ninja (run from x64 Native Tools Command Prompt)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build_ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_PREFIX_PATH": "${sourceDir}/.deps/obs-deps-x64;${sourceDir}/.deps/obs-deps-qt6-x64;${sourceDir}/.deps/obs-studio-x64",
+        "BUILD_OBS_PLUGIN": "ON",
+        "BUILD_TESTS": "ON"
+      }
+    },
+    {
+      "name": "windows-x64-tests",
+      "displayName": "Windows x64 Unit Tests Only (No OBS/Qt SDK)",
+      "description": "Build standalone C++17 state machine unit tests without OBS Studio or Qt6 SDK",
+      "generator": "Visual Studio 17 2022",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
+      "binaryDir": "${sourceDir}/build_tests",
+      "cacheVariables": {
+        "BUILD_OBS_PLUGIN": "OFF",
+        "BUILD_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-x64-relwithdebinfo",
+      "displayName": "Windows x64 RelWithDebInfo",
+      "configurePreset": "windows-x64",
+      "configuration": "RelWithDebInfo"
+    },
+    {
+      "name": "windows-x64-release",
+      "displayName": "Windows x64 Release",
+      "configurePreset": "windows-x64",
+      "configuration": "Release"
+    },
+    {
+      "name": "windows-x64-tests",
+      "displayName": "Unit Tests Only (Debug)",
+      "configurePreset": "windows-x64-tests",
+      "configuration": "Debug"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-x64-tests",
+      "displayName": "Run Switcher State Machine Tests",
+      "configurePreset": "windows-x64-tests",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}
