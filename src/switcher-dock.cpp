@@ -1,0 +1,879 @@
+#include "switcher-dock.hpp"
+#include "settings-dialog.hpp"
+#include "switcher-controller.hpp"
+
+#include <QColor>
+#include <QComboBox>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QKeySequence>
+#include <QLabel>
+#include <QPushButton>
+#include <QResizeEvent>
+#include <QScrollArea>
+#include <QShortcut>
+#include <QSignalBlocker>
+#include <QSizePolicy>
+#include <QSpinBox>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+namespace obs_switcher {
+
+namespace {
+
+constexpr int kMinButtonWidth = 108;
+constexpr int kMinColumns = 2;
+constexpr int kMaxColumns = 8;
+
+QString buildDockStylesheet() {
+    return QStringLiteral(
+        "QFrame#SwitcherDockRoot {"
+        "  background-color: #181a1f;"
+        "  color: #e6e8ec;"
+        "}"
+        "QFrame#HeaderBar, QFrame#BusSection, QFrame#TransitionBar {"
+        "  background-color: #21242b;"
+        "  border: 1px solid #303540;"
+        "  border-radius: 6px;"
+        "}"
+        "QLabel#BusBadgePgm {"
+        "  background-color: #b71c1c;"
+        "  color: #ffffff;"
+        "  border-radius: 4px;"
+        "  padding: 2px 8px;"
+        "  font-weight: 800;"
+        "  font-size: 11px;"
+        "  letter-spacing: 1px;"
+        "}"
+        "QLabel#BusBadgePvw {"
+        "  background-color: #1b5e20;"
+        "  color: #ffffff;"
+        "  border-radius: 4px;"
+        "  padding: 2px 8px;"
+        "  font-weight: 800;"
+        "  font-size: 11px;"
+        "  letter-spacing: 1px;"
+        "}"
+        "QLabel#BusStatusLabel {"
+        "  color: #9aa3b2;"
+        "  font-size: 11px;"
+        "  font-weight: 600;"
+        "}"
+        "QLabel#FieldLabel {"
+        "  color: #a9b2c0;"
+        "  font-size: 11px;"
+        "  font-weight: 600;"
+        "}"
+        "QComboBox, QSpinBox {"
+        "  background-color: #2a2e37;"
+        "  color: #f0f2f5;"
+        "  border: 1px solid #3d4350;"
+        "  border-radius: 4px;"
+        "  padding: 3px 7px;"
+        "  min-height: 22px;"
+        "  font-size: 12px;"
+        "}"
+        "QComboBox:hover, QSpinBox:hover {"
+        "  border-color: #555e70;"
+        "}"
+        "QComboBox:focus, QSpinBox:focus {"
+        "  border-color: #5b9bd5;"
+        "}"
+        "QPushButton#SettingsButton {"
+        "  background-color: #2b303a;"
+        "  color: #dfe3ea;"
+        "  border: 1px solid #3f4654;"
+        "  border-radius: 4px;"
+        "  padding: 4px 10px;"
+        "  font-weight: 600;"
+        "  font-size: 12px;"
+        "}"
+        "QPushButton#SettingsButton:hover {"
+        "  background-color: #363c49;"
+        "  border-color: #566073;"
+        "}"
+        "QPushButton#CutButton {"
+        "  background-color: #3a3f4b;"
+        "  color: #ffffff;"
+        "  border: 2px solid #5a6375;"
+        "  border-radius: 6px;"
+        "  font-weight: 800;"
+        "  font-size: 14px;"
+        "  letter-spacing: 1px;"
+        "  min-height: 40px;"
+        "  min-width: 78px;"
+        "}"
+        "QPushButton#CutButton:hover {"
+        "  background-color: #484f5e;"
+        "  border-color: #f59e0b;"
+        "}"
+        "QPushButton#CutButton:pressed {"
+        "  background-color: #d97706;"
+        "  border-color: #fbbf24;"
+        "}"
+        "QPushButton#AutoButton {"
+        "  background-color: #991b1b;"
+        "  color: #ffffff;"
+        "  border: 2px solid #dc2626;"
+        "  border-radius: 6px;"
+        "  font-weight: 800;"
+        "  font-size: 14px;"
+        "  letter-spacing: 1px;"
+        "  min-height: 40px;"
+        "  min-width: 78px;"
+        "}"
+        "QPushButton#AutoButton:hover {"
+        "  background-color: #b91c1c;"
+        "  border-color: #ef4444;"
+        "}"
+        "QPushButton#AutoButton:pressed {"
+        "  background-color: #7f1d1d;"
+        "  border-color: #f87171;"
+        "}"
+        "QPushButton#EmptyStateButton {"
+        "  background-color: #252932;"
+        "  color: #a9b2c0;"
+        "  border: 1px dashed #4a5263;"
+        "  border-radius: 6px;"
+        "  padding: 18px 12px;"
+        "  font-size: 12px;"
+        "}"
+        "QPushButton#EmptyStateButton:hover {"
+        "  background-color: #2d323e;"
+        "  color: #ffffff;"
+        "  border-color: #5b9bd5;"
+        "}"
+        "QScrollArea {"
+        "  background: transparent;"
+        "  border: none;"
+        "}"
+    );
+}
+
+} // namespace
+
+SwitcherDock::SwitcherDock(SwitcherController *controller, QWidget *parent)
+    : QFrame(parent), controller_(controller) {
+    setObjectName(QStringLiteral("SwitcherDockRoot"));
+    setFocusPolicy(Qt::StrongFocus);
+    setMinimumSize(280, 260);
+
+    setupUi();
+    setupShortcuts();
+    connectControllerSignals();
+    refreshAllFromController();
+}
+
+SwitcherDock::~SwitcherDock() = default;
+
+void SwitcherDock::setupUi() {
+    setStyleSheet(buildDockStylesheet());
+
+    auto *rootLayout = new QVBoxLayout(this);
+    rootLayout->setContentsMargins(8, 8, 8, 8);
+    rootLayout->setSpacing(8);
+
+    // -------------------------------------------------------------------------
+    // Header Bar: Mode toggle, Target Scene (Source Mode), Studio badge, Settings
+    // -------------------------------------------------------------------------
+    auto *headerBar = new QFrame(this);
+    headerBar->setObjectName(QStringLiteral("HeaderBar"));
+    auto *headerVBox = new QVBoxLayout(headerBar);
+    headerVBox->setContentsMargins(8, 6, 8, 6);
+    headerVBox->setSpacing(6);
+
+    auto *headerTopRow = new QHBoxLayout();
+    headerTopRow->setSpacing(6);
+
+    modeCombo_ = new QComboBox(headerBar);
+    modeCombo_->addItem(tr("Scene Mode"), static_cast<int>(SwitcherMode::Scene));
+    modeCombo_->addItem(tr("Source Mode"), static_cast<int>(SwitcherMode::Source));
+    modeCombo_->setToolTip(tr("Switch between Scene Mode and Source Mode"));
+    modeCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+    studioBadgeLabel_ = new QLabel(tr("STUDIO OFF"), headerBar);
+    studioBadgeLabel_->setAlignment(Qt::AlignCenter);
+    studioBadgeLabel_->setToolTip(tr("OBS Studio Mode status"));
+
+    settingsButton_ =
+        new QPushButton(QString::fromUtf8("\xE2\x9A\x99 ") + tr("Settings"), headerBar);
+    settingsButton_->setObjectName(QStringLiteral("SettingsButton"));
+    settingsButton_->setToolTip(tr("Configure camera slots and switcher settings (Ctrl+,)"));
+    settingsButton_->setCursor(Qt::PointingHandCursor);
+
+    headerTopRow->addWidget(modeCombo_, 1);
+    headerTopRow->addWidget(studioBadgeLabel_);
+    headerTopRow->addWidget(settingsButton_);
+    headerVBox->addLayout(headerTopRow);
+
+    auto *targetRow = new QHBoxLayout();
+    targetRow->setSpacing(6);
+    targetSceneLabel_ = new QLabel(tr("Target Scene:"), headerBar);
+    targetSceneLabel_->setObjectName(QStringLiteral("FieldLabel"));
+    targetSceneCombo_ = new QComboBox(headerBar);
+    targetSceneCombo_->setToolTip(tr("OBS Scene containing the camera sources (Source Mode)"));
+    targetSceneCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+    targetRow->addWidget(targetSceneLabel_);
+    targetRow->addWidget(targetSceneCombo_, 1);
+    headerVBox->addLayout(targetRow);
+
+    rootLayout->addWidget(headerBar);
+
+    // -------------------------------------------------------------------------
+    // Scrollable Camera Buses Area (PGM + PVW)
+    // -------------------------------------------------------------------------
+    auto *scrollArea = new QScrollArea(this);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
+    auto *busesHost = new QWidget(scrollArea);
+    busesHost->setStyleSheet(QStringLiteral("background: transparent;"));
+    auto *busesLayout = new QVBoxLayout(busesHost);
+    busesLayout->setContentsMargins(0, 0, 0, 0);
+    busesLayout->setSpacing(8);
+
+    // Empty state prompt (shown when 0 cameras configured)
+    emptyStateButton_ = new QPushButton(
+        tr("No cameras configured — Click here or Settings to add cameras"),
+        busesHost);
+    emptyStateButton_->setObjectName(QStringLiteral("EmptyStateButton"));
+    emptyStateButton_->setCursor(Qt::PointingHandCursor);
+    emptyStateButton_->setVisible(false);
+    busesLayout->addWidget(emptyStateButton_);
+
+    // Program (PGM) Bus Section
+    pgmSection_ = new QFrame(busesHost);
+    pgmSection_->setObjectName(QStringLiteral("BusSection"));
+    auto *pgmVBox = new QVBoxLayout(pgmSection_);
+    pgmVBox->setContentsMargins(8, 6, 8, 8);
+    pgmVBox->setSpacing(6);
+
+    auto *pgmHeader = new QHBoxLayout();
+    auto *pgmBadge = new QLabel(tr("PGM"), pgmSection_);
+    pgmBadge->setObjectName(QStringLiteral("BusBadgePgm"));
+    pgmActiveLabel_ =
+        new QLabel(tr("ON AIR: ") + QString::fromUtf8("\xE2\x80\x94"), pgmSection_);
+    pgmActiveLabel_->setObjectName(QStringLiteral("BusStatusLabel"));
+    pgmHeader->addWidget(pgmBadge);
+    pgmHeader->addWidget(pgmActiveLabel_, 1);
+    pgmVBox->addLayout(pgmHeader);
+
+    pgmGridContainer_ = new QWidget(pgmSection_);
+    pgmGridLayout_ = new QGridLayout(pgmGridContainer_);
+    pgmGridLayout_->setContentsMargins(0, 0, 0, 0);
+    pgmGridLayout_->setSpacing(6);
+    pgmVBox->addWidget(pgmGridContainer_);
+
+    busesLayout->addWidget(pgmSection_);
+
+    // Preview (PVW) Bus Section
+    pvwSection_ = new QFrame(busesHost);
+    pvwSection_->setObjectName(QStringLiteral("BusSection"));
+    auto *pvwVBox = new QVBoxLayout(pvwSection_);
+    pvwVBox->setContentsMargins(8, 6, 8, 8);
+    pvwVBox->setSpacing(6);
+
+    auto *pvwHeader = new QHBoxLayout();
+    auto *pvwBadge = new QLabel(tr("PVW"), pvwSection_);
+    pvwBadge->setObjectName(QStringLiteral("BusBadgePvw"));
+    pvwActiveLabel_ =
+        new QLabel(tr("NEXT: ") + QString::fromUtf8("\xE2\x80\x94"), pvwSection_);
+    pvwActiveLabel_->setObjectName(QStringLiteral("BusStatusLabel"));
+    pvwHeader->addWidget(pvwBadge);
+    pvwHeader->addWidget(pvwActiveLabel_, 1);
+    pvwVBox->addLayout(pvwHeader);
+
+    pvwGridContainer_ = new QWidget(pvwSection_);
+    pvwGridLayout_ = new QGridLayout(pvwGridContainer_);
+    pvwGridLayout_->setContentsMargins(0, 0, 0, 0);
+    pvwGridLayout_->setSpacing(6);
+    pvwVBox->addWidget(pvwGridContainer_);
+
+    busesLayout->addWidget(pvwSection_);
+    busesLayout->addStretch(1);
+
+    scrollArea->setWidget(busesHost);
+    rootLayout->addWidget(scrollArea, 1);
+
+    // -------------------------------------------------------------------------
+    // Transition Controls Bar: CUT, AUTO, Transition dropdown, Duration spinbox
+    // -------------------------------------------------------------------------
+    auto *transitionBar = new QFrame(this);
+    transitionBar->setObjectName(QStringLiteral("TransitionBar"));
+    auto *transVBox = new QVBoxLayout(transitionBar);
+    transVBox->setContentsMargins(8, 8, 8, 8);
+    transVBox->setSpacing(8);
+
+    auto *actionButtonsRow = new QHBoxLayout();
+    actionButtonsRow->setSpacing(8);
+
+    cutButton_ = new QPushButton(tr("CUT"), transitionBar);
+    cutButton_->setObjectName(QStringLiteral("CutButton"));
+    cutButton_->setCursor(Qt::PointingHandCursor);
+    cutButton_->setToolTip(tr("Instant cut from Preview to Program (Space)"));
+
+    autoButton_ = new QPushButton(tr("AUTO"), transitionBar);
+    autoButton_->setObjectName(QStringLiteral("AutoButton"));
+    autoButton_->setCursor(Qt::PointingHandCursor);
+    autoButton_->setToolTip(
+        tr("Transition Preview to Program using selected transition (Ctrl+Space)"));
+
+    actionButtonsRow->addWidget(cutButton_, 1);
+    actionButtonsRow->addWidget(autoButton_, 1);
+    transVBox->addLayout(actionButtonsRow);
+
+    auto *transSettingsRow = new QHBoxLayout();
+    transSettingsRow->setSpacing(6);
+
+    auto *transLabel = new QLabel(tr("Transition:"), transitionBar);
+    transLabel->setObjectName(QStringLiteral("FieldLabel"));
+
+    transitionCombo_ = new QComboBox(transitionBar);
+    transitionCombo_->setToolTip(tr("Transition effect used by AUTO"));
+    transitionCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+    durationSpin_ = new QSpinBox(transitionBar);
+    durationSpin_->setRange(kMinTransitionDurationMs, kMaxTransitionDurationMs);
+    durationSpin_->setSingleStep(50);
+    durationSpin_->setValue(kDefaultTransitionDurationMs);
+    durationSpin_->setSuffix(tr(" ms"));
+    durationSpin_->setToolTip(tr("Transition duration in milliseconds"));
+    durationSpin_->setFixedWidth(94);
+
+    transSettingsRow->addWidget(transLabel);
+    transSettingsRow->addWidget(transitionCombo_, 1);
+    transSettingsRow->addWidget(durationSpin_);
+    transVBox->addLayout(transSettingsRow);
+
+    rootLayout->addWidget(transitionBar);
+
+    // Local UI signal wiring
+    connect(modeCombo_, &QComboBox::currentIndexChanged,
+            this, &SwitcherDock::onModeComboChanged);
+    connect(targetSceneCombo_, &QComboBox::currentIndexChanged,
+            this, &SwitcherDock::onTargetSceneComboChanged);
+    connect(settingsButton_, &QPushButton::clicked,
+            this, &SwitcherDock::onOpenSettings);
+    connect(emptyStateButton_, &QPushButton::clicked,
+            this, &SwitcherDock::onOpenSettings);
+    connect(transitionCombo_, &QComboBox::currentIndexChanged,
+            this, &SwitcherDock::onTransitionComboChanged);
+    connect(durationSpin_, &QSpinBox::valueChanged,
+            this, &SwitcherDock::onDurationChanged);
+
+    connect(cutButton_, &QPushButton::clicked, this, [this]() {
+        if (controller_) {
+            controller_->executeCut();
+        }
+    });
+    connect(autoButton_, &QPushButton::clicked, this, [this]() {
+        if (controller_) {
+            controller_->executeAuto();
+        }
+    });
+}
+
+void SwitcherDock::setupShortcuts() {
+    auto addDockShortcut = [this](const QKeySequence &seq, auto handler) {
+        auto *sc = new QShortcut(seq, this);
+        sc->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(sc, &QShortcut::activated, this, handler);
+        shortcuts_.push_back(sc);
+    };
+
+    // Keys 1..9 -> Queue camera 1..9 in Preview (PVW)
+    // Alt+1..Alt+9 -> Immediate cut camera 1..9 to Program (PGM)
+    for (int i = 0; i < 9; ++i) {
+        const int idx = i;
+        addDockShortcut(QKeySequence(QStringLiteral("%1").arg(i + 1)), [this, idx]() {
+            if (controller_ &&
+                idx < static_cast<int>(controller_->config().cameras.size())) {
+                controller_->selectPreview(idx);
+            }
+        });
+        addDockShortcut(QKeySequence(QStringLiteral("Alt+%1").arg(i + 1)), [this, idx]() {
+            if (controller_ &&
+                idx < static_cast<int>(controller_->config().cameras.size())) {
+                controller_->cutToProgram(idx);
+            }
+        });
+    }
+
+    // Space -> CUT, Ctrl+Space -> AUTO, Ctrl+, -> Settings
+    addDockShortcut(QKeySequence(Qt::Key_Space), [this]() {
+        if (controller_) {
+            controller_->executeCut();
+        }
+    });
+    addDockShortcut(QKeySequence(QStringLiteral("Ctrl+Space")), [this]() {
+        if (controller_) {
+            controller_->executeAuto();
+        }
+    });
+    addDockShortcut(QKeySequence(QStringLiteral("Ctrl+,")), [this]() {
+        onOpenSettings();
+    });
+}
+
+void SwitcherDock::connectControllerSignals() {
+    if (!controller_) {
+        return;
+    }
+    connect(controller_, &SwitcherController::stateChanged,
+            this, &SwitcherDock::onStateChanged);
+    connect(controller_, &SwitcherController::configChanged,
+            this, &SwitcherDock::onConfigChanged);
+    connect(controller_, &SwitcherController::obsListsChanged,
+            this, &SwitcherDock::onObsListsChanged);
+    connect(controller_, &SwitcherController::studioModeChanged,
+            this, &SwitcherDock::onStudioModeChanged);
+}
+
+void SwitcherDock::resizeEvent(QResizeEvent *event) {
+    QFrame::resizeEvent(event);
+    const int cols = computeColumnCount(event->size().width() - 36);
+    if (cols != currentColumns_) {
+        currentColumns_ = cols;
+        reflowBusGrids(currentColumns_);
+    }
+}
+
+int SwitcherDock::computeColumnCount(int availableWidth) const {
+    if (availableWidth <= 0) {
+        return currentColumns_;
+    }
+    const int rawCols = availableWidth / kMinButtonWidth;
+    return std::clamp(rawCols, kMinColumns, kMaxColumns);
+}
+
+void SwitcherDock::refreshAllFromController() {
+    refreshObsDropdowns();
+    updateHeaderControls();
+    updateTransitionControls();
+    rebuildCameraBuses();
+    updateStudioModeBadge(controller_ ? controller_->isStudioModeEnabled() : false);
+    updateTallyHighlights();
+}
+
+void SwitcherDock::onStateChanged(const SwitcherState &state) {
+    updateStudioModeBadge(state.studioModeEnabled);
+    updateTallyHighlights();
+}
+
+void SwitcherDock::onConfigChanged(const SwitcherConfig &) {
+    updateHeaderControls();
+    updateTransitionControls();
+    rebuildCameraBuses();
+    updateTallyHighlights();
+}
+
+void SwitcherDock::onObsListsChanged() {
+    refreshObsDropdowns();
+    updateHeaderControls();
+    updateTransitionControls();
+}
+
+void SwitcherDock::onStudioModeChanged(bool enabled) {
+    updateStudioModeBadge(enabled);
+}
+
+void SwitcherDock::refreshObsDropdowns() {
+    if (!controller_) {
+        return;
+    }
+
+    // Target scenes dropdown (Source Mode)
+    {
+        QSignalBlocker blocker(targetSceneCombo_);
+        const QString desired =
+            QString::fromStdString(controller_->config().targetSceneName);
+        targetSceneCombo_->clear();
+        const QStringList scenes = controller_->availableScenes();
+        targetSceneCombo_->addItems(scenes);
+
+        if (!desired.isEmpty()) {
+            int idx = targetSceneCombo_->findText(desired);
+            if (idx < 0) {
+                targetSceneCombo_->addItem(desired);
+                idx = targetSceneCombo_->count() - 1;
+            }
+            targetSceneCombo_->setCurrentIndex(idx);
+        } else if (targetSceneCombo_->count() > 0) {
+            targetSceneCombo_->setCurrentIndex(0);
+        }
+    }
+
+    // Transitions dropdown
+    {
+        QSignalBlocker blocker(transitionCombo_);
+        const QString desired =
+            QString::fromStdString(controller_->config().transitionName);
+        transitionCombo_->clear();
+        QStringList transitions = controller_->availableTransitions();
+        if (transitions.isEmpty()) {
+            transitions.append(QStringLiteral("Fade"));
+        }
+        transitionCombo_->addItems(transitions);
+
+        if (!desired.isEmpty()) {
+            int idx = transitionCombo_->findText(desired);
+            if (idx < 0) {
+                transitionCombo_->addItem(desired);
+                idx = transitionCombo_->count() - 1;
+            }
+            transitionCombo_->setCurrentIndex(idx);
+        } else if (transitionCombo_->count() > 0) {
+            transitionCombo_->setCurrentIndex(0);
+        }
+    }
+}
+
+void SwitcherDock::updateHeaderControls() {
+    if (!controller_) {
+        return;
+    }
+    const SwitcherConfig &cfg = controller_->config();
+
+    {
+        QSignalBlocker blocker(modeCombo_);
+        const int idx = modeCombo_->findData(static_cast<int>(cfg.mode));
+        if (idx >= 0) {
+            modeCombo_->setCurrentIndex(idx);
+        }
+    }
+
+    const bool isSourceMode = (cfg.mode == SwitcherMode::Source);
+    targetSceneLabel_->setVisible(isSourceMode);
+    targetSceneCombo_->setVisible(isSourceMode);
+    targetSceneCombo_->setEnabled(isSourceMode);
+
+    if (isSourceMode) {
+        QSignalBlocker blocker(targetSceneCombo_);
+        const QString desired = QString::fromStdString(cfg.targetSceneName);
+        if (!desired.isEmpty()) {
+            int idx = targetSceneCombo_->findText(desired);
+            if (idx < 0) {
+                targetSceneCombo_->addItem(desired);
+                idx = targetSceneCombo_->count() - 1;
+            }
+            targetSceneCombo_->setCurrentIndex(idx);
+        }
+    }
+}
+
+void SwitcherDock::updateStudioModeBadge(bool enabled) {
+    if (enabled) {
+        studioBadgeLabel_->setText(tr("STUDIO ON"));
+        studioBadgeLabel_->setStyleSheet(QStringLiteral(
+            "QLabel {"
+            "  background-color: #0e7490;"
+            "  color: #ecfeff;"
+            "  border: 1px solid #22d3ee;"
+            "  border-radius: 4px;"
+            "  padding: 2px 7px;"
+            "  font-weight: 700;"
+            "  font-size: 10px;"
+            "  letter-spacing: 0.5px;"
+            "}"));
+    } else {
+        studioBadgeLabel_->setText(tr("STUDIO OFF"));
+        studioBadgeLabel_->setStyleSheet(QStringLiteral(
+            "QLabel {"
+            "  background-color: #2c313c;"
+            "  color: #8b95a5;"
+            "  border: 1px solid #3f4654;"
+            "  border-radius: 4px;"
+            "  padding: 2px 7px;"
+            "  font-weight: 700;"
+            "  font-size: 10px;"
+            "  letter-spacing: 0.5px;"
+            "}"));
+    }
+}
+
+void SwitcherDock::updateTransitionControls() {
+    if (!controller_) {
+        return;
+    }
+    const SwitcherConfig &cfg = controller_->config();
+
+    {
+        QSignalBlocker blocker(transitionCombo_);
+        const QString desired = QString::fromStdString(cfg.transitionName);
+        if (!desired.isEmpty()) {
+            int idx = transitionCombo_->findText(desired);
+            if (idx < 0) {
+                transitionCombo_->addItem(desired);
+                idx = transitionCombo_->count() - 1;
+            }
+            transitionCombo_->setCurrentIndex(idx);
+        }
+    }
+
+    {
+        QSignalBlocker blocker(durationSpin_);
+        durationSpin_->setValue(std::clamp(cfg.transitionDurationMs,
+                                           kMinTransitionDurationMs,
+                                           kMaxTransitionDurationMs));
+    }
+
+    const bool hasCameras = !cfg.cameras.empty();
+    cutButton_->setEnabled(hasCameras);
+    autoButton_->setEnabled(hasCameras);
+}
+
+void SwitcherDock::rebuildCameraBuses() {
+    auto clearButtons = [](QGridLayout *layout, std::vector<QPushButton *> &buttons) {
+        for (QPushButton *btn : buttons) {
+            layout->removeWidget(btn);
+            btn->hide();
+            btn->deleteLater();
+        }
+        buttons.clear();
+    };
+
+    clearButtons(pgmGridLayout_, pgmButtons_);
+    clearButtons(pvwGridLayout_, pvwButtons_);
+
+    if (!controller_) {
+        emptyStateButton_->setVisible(true);
+        pgmSection_->setVisible(false);
+        pvwSection_->setVisible(false);
+        return;
+    }
+
+    const auto &cameras = controller_->config().cameras;
+    const bool isEmpty = cameras.empty();
+    emptyStateButton_->setVisible(isEmpty);
+    pgmSection_->setVisible(!isEmpty);
+    pvwSection_->setVisible(!isEmpty);
+
+    if (isEmpty) {
+        return;
+    }
+
+    pgmButtons_.reserve(cameras.size());
+    pvwButtons_.reserve(cameras.size());
+
+    for (size_t i = 0; i < cameras.size(); ++i) {
+        const int idx = static_cast<int>(i);
+        const CameraSlot &slot = cameras[i];
+        const QString displayLabel =
+            !slot.label.empty()
+                ? QString::fromStdString(slot.label)
+                : tr("Cam %1").arg(idx + 1);
+        const QString targetText = QString::fromStdString(slot.targetName);
+        const QString shortcutPgm =
+            (idx < 9) ? tr(" [Alt+%1]").arg(idx + 1) : QString();
+        const QString shortcutPvw =
+            (idx < 9) ? tr(" [%1]").arg(idx + 1) : QString();
+
+        // PGM button
+        auto *pgmBtn = new QPushButton(displayLabel, pgmGridContainer_);
+        pgmBtn->setCursor(Qt::PointingHandCursor);
+        pgmBtn->setMinimumHeight(40);
+        pgmBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        pgmBtn->setToolTip(
+            tr("CUT '%1' (%2) directly to Program%3")
+                .arg(displayLabel,
+                     targetText.isEmpty() ? tr("unassigned") : targetText,
+                     shortcutPgm));
+        connect(pgmBtn, &QPushButton::clicked, this, [this, idx]() {
+            if (controller_) {
+                controller_->cutToProgram(idx);
+            }
+        });
+        pgmButtons_.push_back(pgmBtn);
+
+        // PVW button
+        auto *pvwBtn = new QPushButton(displayLabel, pvwGridContainer_);
+        pvwBtn->setCursor(Qt::PointingHandCursor);
+        pvwBtn->setMinimumHeight(40);
+        pvwBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        pvwBtn->setToolTip(
+            tr("Queue '%1' (%2) in Preview%3")
+                .arg(displayLabel,
+                     targetText.isEmpty() ? tr("unassigned") : targetText,
+                     shortcutPvw));
+        connect(pvwBtn, &QPushButton::clicked, this, [this, idx]() {
+            if (controller_) {
+                controller_->selectPreview(idx);
+            }
+        });
+        pvwButtons_.push_back(pvwBtn);
+    }
+
+    currentColumns_ = computeColumnCount(width() - 36);
+    reflowBusGrids(currentColumns_);
+}
+
+void SwitcherDock::reflowBusGrids(int columns) {
+    const int cols = std::max(1, columns);
+
+    auto reflow = [cols](QGridLayout *layout, const std::vector<QPushButton *> &buttons) {
+        for (QPushButton *btn : buttons) {
+            layout->removeWidget(btn);
+        }
+        for (size_t i = 0; i < buttons.size(); ++i) {
+            const int row = static_cast<int>(i) / cols;
+            const int col = static_cast<int>(i) % cols;
+            layout->addWidget(buttons[i], row, col);
+        }
+    };
+
+    reflow(pgmGridLayout_, pgmButtons_);
+    reflow(pvwGridLayout_, pvwButtons_);
+}
+
+QString SwitcherDock::buildCameraButtonStyle(const CameraSlot &slot,
+                                             bool isProgramActive,
+                                             bool isPreviewActive) const {
+    if (isProgramActive) {
+        return QStringLiteral(
+            "QPushButton {"
+            "  background-color: #d32f2f;"
+            "  color: #ffffff;"
+            "  border: 2px solid #ff6659;"
+            "  border-radius: 5px;"
+            "  padding: 6px 8px;"
+            "  font-weight: 800;"
+            "  font-size: 12px;"
+            "}"
+            "QPushButton:hover {"
+            "  background-color: #e53935;"
+            "}");
+    }
+
+    if (isPreviewActive) {
+        return QStringLiteral(
+            "QPushButton {"
+            "  background-color: #2e7d32;"
+            "  color: #ffffff;"
+            "  border: 2px solid #66bb6a;"
+            "  border-radius: 5px;"
+            "  padding: 6px 8px;"
+            "  font-weight: 800;"
+            "  font-size: 12px;"
+            "}"
+            "QPushButton:hover {"
+            "  background-color: #388e3c;"
+            "}");
+    }
+
+    const QColor accent(QString::fromStdString(slot.accentColor));
+    const QString accentRule =
+        accent.isValid()
+            ? QStringLiteral("border-top: 3px solid %1;")
+                  .arg(accent.name(QColor::HexRgb))
+            : QString();
+
+    return QStringLiteral(
+        "QPushButton {"
+        "  background-color: #2a2e37;"
+        "  color: #dce1ea;"
+        "  border: 1px solid #3e4553;"
+        "  %1"
+        "  border-radius: 5px;"
+        "  padding: 6px 8px;"
+        "  font-weight: 600;"
+        "  font-size: 12px;"
+        "}"
+        "QPushButton:hover {"
+        "  background-color: #353b47;"
+        "  border-color: #5b657a;"
+        "  %1"
+        "}"
+        "QPushButton:pressed {"
+        "  background-color: #20242c;"
+        "}")
+        .arg(accentRule);
+}
+
+void SwitcherDock::updateTallyHighlights() {
+    if (!controller_) {
+        return;
+    }
+
+    const auto &cameras = controller_->config().cameras;
+    const SwitcherState &st = controller_->state();
+
+    for (size_t i = 0; i < cameras.size(); ++i) {
+        const int idx = static_cast<int>(i);
+        const bool isPgm = (idx == st.programIndex);
+        const bool isPvw = (idx == st.previewIndex);
+
+        if (i < pgmButtons_.size()) {
+            pgmButtons_[i]->setStyleSheet(
+                buildCameraButtonStyle(cameras[i], isPgm, false));
+        }
+        if (i < pvwButtons_.size()) {
+            pvwButtons_[i]->setStyleSheet(
+                buildCameraButtonStyle(cameras[i], false, isPvw));
+        }
+    }
+
+    if (st.programIndex >= 0 &&
+        st.programIndex < static_cast<int>(cameras.size())) {
+        const auto &cam = cameras[static_cast<size_t>(st.programIndex)];
+        pgmActiveLabel_->setText(
+            tr("ON AIR: %1").arg(QString::fromStdString(cam.label)));
+        pgmActiveLabel_->setStyleSheet(
+            QStringLiteral("color: #ff8a80; font-size: 11px; font-weight: 700;"));
+    } else {
+        pgmActiveLabel_->setText(tr("ON AIR: ") + QString::fromUtf8("\xE2\x80\x94"));
+        pgmActiveLabel_->setStyleSheet(QString());
+    }
+
+    if (st.previewIndex >= 0 &&
+        st.previewIndex < static_cast<int>(cameras.size())) {
+        const auto &cam = cameras[static_cast<size_t>(st.previewIndex)];
+        pvwActiveLabel_->setText(
+            tr("NEXT: %1").arg(QString::fromStdString(cam.label)));
+        pvwActiveLabel_->setStyleSheet(
+            QStringLiteral("color: #81c784; font-size: 11px; font-weight: 700;"));
+    } else {
+        pvwActiveLabel_->setText(tr("NEXT: ") + QString::fromUtf8("\xE2\x80\x94"));
+        pvwActiveLabel_->setStyleSheet(QString());
+    }
+}
+
+void SwitcherDock::onModeComboChanged(int index) {
+    if (!controller_ || index < 0) {
+        return;
+    }
+    const auto mode = static_cast<SwitcherMode>(modeCombo_->itemData(index).toInt());
+    controller_->setMode(mode);
+}
+
+void SwitcherDock::onTargetSceneComboChanged(int index) {
+    if (!controller_ || index < 0) {
+        return;
+    }
+    controller_->setTargetScene(targetSceneCombo_->itemText(index));
+}
+
+void SwitcherDock::onTransitionComboChanged(int index) {
+    if (!controller_ || index < 0) {
+        return;
+    }
+    controller_->setTransitionName(transitionCombo_->itemText(index));
+}
+
+void SwitcherDock::onDurationChanged(int value) {
+    if (!controller_) {
+        return;
+    }
+    controller_->setTransitionDurationMs(value);
+}
+
+void SwitcherDock::onOpenSettings() {
+    SettingsDialog dialog(controller_, this);
+    dialog.exec();
+}
+
+} // namespace obs_switcher
