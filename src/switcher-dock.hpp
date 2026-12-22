@@ -52,6 +52,7 @@ private slots:
     void onTBarPressed();
     void onTBarValueChanged(int value);
     void onTBarReleased();
+    void onQuickAddTitleBar();
     void onOpenSettings();
 
 private:
@@ -70,15 +71,18 @@ private:
     void refreshObsDropdowns();
     void rebuildCameraBuses();
     void rebuildDskButtons();
+    void rebuildTitleBarButtons();
     void rebuildMultiviewCards();
     void clearMultiviewCards();
     void reflowBusGrids(int columns);
     void reflowDskGrid(int columns);
+    void reflowTitleBarGrid(int columns);
     void reflowMultiviewGrid(int columns);
     void updatePreviewLayoutVisibility();
     void updatePreviewSources();
     void updateTallyHighlights();
     void updateDskHighlights();
+    void updateTitleBarHighlights();
     void updateHeaderControls();
     void updateStudioModeBadge(bool enabled);
     void updateTransitionControls();
@@ -91,6 +95,7 @@ private:
                                    bool isProgramActive,
                                    bool isPreviewActive) const;
     QString buildDskButtonStyle(const OverlaySlot &slot, bool isActive) const;
+    QString buildTitleBarButtonStyle(const TitleBarSlot &slot, bool isPlaying) const;
 
     SwitcherController *controller_ = nullptr;
 
@@ -137,6 +142,15 @@ private:
     QWidget *dskGridContainer_ = nullptr;
     QGridLayout *dskGridLayout_ = nullptr;
     std::vector<QPushButton *> dskButtons_;
+
+    // Title Bar (VDO) playback section
+    QFrame *titleBarSection_ = nullptr;
+    QPushButton *titleBarAddButton_ = nullptr;
+    QPushButton *titleBarStopButton_ = nullptr;
+    QLabel *titleBarEmptyLabel_ = nullptr;
+    QWidget *titleBarGridContainer_ = nullptr;
+    QGridLayout *titleBarGridLayout_ = nullptr;
+    std::vector<QPushButton *> titleBarButtons_;
 
     // Empty-state prompt
     QPushButton *emptyStateButton_ = nullptr;

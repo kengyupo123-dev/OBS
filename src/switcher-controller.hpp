@@ -10,6 +10,9 @@
 #include <QVector>
 
 #include <atomic>
+#include <string>
+
+struct obs_weak_source;
 
 namespace obs_switcher {
 
@@ -51,13 +54,17 @@ public:
     bool isOverlayActive(int index) const;
     QVector<bool> overlayActiveStates() const;
 
+    // Title Bar (VDO) state accessor
+    int activeTitleBarIndex() const { return machine_.state().activeTitleBarIndex; }
+
     // OBS object enumeration helpers for UI dropdowns
     QStringList availableScenes() const;
     QStringList availableSourcesInScene(const QString &sceneName) const;
     QStringList availableTransitions() const;
 
-    // Internal trampoline entry point called from OBS frontend callback
+    // Internal trampoline entry points called from OBS callbacks
     void dispatchFrontendEvent(int event);
+    void dispatchTitleBarMediaEnded();
 
 public slots:
     // Operator actions
@@ -75,6 +82,12 @@ public slots:
     void toggleOverlay(int index);
     void setOverlayVisible(int index, bool visible);
     void clearAllOverlays();
+
+    // Title Bar (VDO) playback controls
+    void triggerTitleBar(int index);
+    void playTitleBar(int index);
+    void stopTitleBar();
+    void quickAddTitleBar(const obs_switcher::TitleBarSlot &slot);
 
     // Configuration mutators (persist automatically and emit configChanged/stateChanged)
     void setMode(obs_switcher::SwitcherMode mode);
@@ -96,6 +109,9 @@ signals:
 
 private:
     void handleFrontendEventOnMainThread(int event);
+    void handleTitleBarMediaEndedOnMainThread();
+    void disconnectTitleBarMediaEndedSignal();
+    void hideTitleBarItemsInScene(const std::string &sceneName);
 
     void executeAction(const SwitchAction &action);
     void executeSceneProgram(const SwitchAction &action);
@@ -112,11 +128,15 @@ private:
     std::atomic<bool> initialized_{false};
     std::atomic<bool> shuttingDown_{false};
     std::atomic<bool> suppressObsEvents_{false};
+    obs_weak_source *titleBarWeakSource_ = nullptr;
+    std::string titleBarActiveSceneName_;
 };
 
 } // namespace obs_switcher
 
 Q_DECLARE_METATYPE(obs_switcher::SwitcherMode)
 Q_DECLARE_METATYPE(obs_switcher::PreviewLayout)
+Q_DECLARE_METATYPE(obs_switcher::TitleBarPosition)
+Q_DECLARE_METATYPE(obs_switcher::TitleBarSlot)
 Q_DECLARE_METATYPE(obs_switcher::SwitcherConfig)
 Q_DECLARE_METATYPE(obs_switcher::SwitcherState)

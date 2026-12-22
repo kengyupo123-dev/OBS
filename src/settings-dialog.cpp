@@ -6,12 +6,15 @@
 #include <QColor>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QTabWidget>
@@ -19,6 +22,8 @@
 #include <QUuid>
 #include <QVBoxLayout>
 #include <QWidget>
+
+#include <utility>
 
 namespace obs_switcher {
 
@@ -90,7 +95,7 @@ QString buildDialogStylesheet() {
         "QComboBox:focus, QLineEdit:focus {"
         "  border-color: #5b9bd5;"
         "}"
-        "QTableWidget {"
+        "QTableWidget, QListWidget {"
         "  background-color: #181a1f;"
         "  alternate-background-color: #20232a;"
         "  color: #eceff4;"
@@ -162,6 +167,7 @@ void SettingsDialog::setupUi() {
     tabWidget_ = new QTabWidget(this);
     tabWidget_->addTab(createCamerasTab(), tr("Cameras"));
     tabWidget_->addTab(createOverlaysTab(), tr("DSK / Overlays"));
+    tabWidget_->addTab(createTitleBarsTab(), tr("Title Bar (VDO)"));
     rootLayout->addWidget(tabWidget_, 1);
 
     // Save / Cancel footer
@@ -351,6 +357,146 @@ QWidget *SettingsDialog::createOverlaysTab() {
     return tab;
 }
 
+QWidget *SettingsDialog::createTitleBarsTab() {
+    auto *tab = new QWidget(this);
+    auto *layout = new QVBoxLayout(tab);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(10);
+
+    auto *hintLabel = new QLabel(
+        tr("Configure local video overlays (.mp4, .webm, .mov, .mkv, .avi, .gif) with "
+           "position presets and optional headline text overlaid on top."),
+        tab);
+    hintLabel->setWordWrap(true);
+    hintLabel->setStyleSheet(QStringLiteral("color: #9aa3b2; font-size: 11px;"));
+    layout->addWidget(hintLabel);
+
+    auto *bodyRow = new QHBoxLayout();
+    bodyRow->setSpacing(12);
+
+    // Left: list + CRUD buttons
+    auto *leftVBox = new QVBoxLayout();
+    leftVBox->setSpacing(6);
+
+    titleBarList_ = new QListWidget(tab);
+    titleBarList_->setMinimumWidth(210);
+    leftVBox->addWidget(titleBarList_, 1);
+
+    auto *listBtnsRow1 = new QHBoxLayout();
+    listBtnsRow1->setSpacing(6);
+    addTitleBarButton_ = new QPushButton(tr("+ Add"), tab);
+    removeTitleBarButton_ = new QPushButton(tr("Remove"), tab);
+    listBtnsRow1->addWidget(addTitleBarButton_, 1);
+    listBtnsRow1->addWidget(removeTitleBarButton_, 1);
+    leftVBox->addLayout(listBtnsRow1);
+
+    auto *listBtnsRow2 = new QHBoxLayout();
+    listBtnsRow2->setSpacing(6);
+    moveTitleBarUpButton_ = new QPushButton(tr("Move Up"), tab);
+    moveTitleBarDownButton_ = new QPushButton(tr("Move Down"), tab);
+    listBtnsRow2->addWidget(moveTitleBarUpButton_, 1);
+    listBtnsRow2->addWidget(moveTitleBarDownButton_, 1);
+    leftVBox->addLayout(listBtnsRow2);
+
+    bodyRow->addLayout(leftVBox, 1);
+
+    // Right: slot editor form
+    auto *editorGroup = new QGroupBox(tr("Title Bar Details"), tab);
+    titleBarEditorHost_ = editorGroup;
+    auto *form = new QFormLayout(editorGroup);
+    form->setContentsMargins(12, 14, 12, 12);
+    form->setSpacing(10);
+
+    tbLabelEdit_ = new QLineEdit(editorGroup);
+    tbLabelEdit_->setPlaceholderText(tr("e.g. News Intro, Guest Name"));
+    form->addRow(tr("Label:"), tbLabelEdit_);
+
+    auto *pathRow = new QHBoxLayout();
+    pathRow->setSpacing(6);
+    tbVideoPathEdit_ = new QLineEdit(editorGroup);
+    tbVideoPathEdit_->setPlaceholderText(tr("Select local video file..."));
+    tbBrowseButton_ = new QPushButton(tr("Browse..."), editorGroup);
+    pathRow->addWidget(tbVideoPathEdit_, 1);
+    pathRow->addWidget(tbBrowseButton_);
+    form->addRow(tr("Video File:"), pathRow);
+
+    tbTitleTextEdit_ = new QLineEdit(editorGroup);
+    tbTitleTextEdit_->setPlaceholderText(tr("Optional headline text over video..."));
+    form->addRow(tr("Title Text (Optional):"), tbTitleTextEdit_);
+
+    tbPositionCombo_ = new QComboBox(editorGroup);
+    tbPositionCombo_->addItem(tr("Lower Third"),
+                              static_cast<int>(TitleBarPosition::LowerThird));
+    tbPositionCombo_->addItem(tr("Fullscreen"),
+                              static_cast<int>(TitleBarPosition::Fullscreen));
+    tbPositionCombo_->addItem(tr("Top Bar"),
+                              static_cast<int>(TitleBarPosition::TopBar));
+    form->addRow(tr("Position:"), tbPositionCombo_);
+
+    tbLoopCheck_ = new QCheckBox(
+        tr("Loop video (uncheck to auto-hide when finished)"), editorGroup);
+    form->addRow(QString(), tbLoopCheck_);
+
+    auto *colorRow = new QHBoxLayout();
+    colorRow->setSpacing(6);
+    tbColorButton_ = new QPushButton(editorGroup);
+    tbColorButton_->setCursor(Qt::PointingHandCursor);
+    applyColorToButton(tbColorButton_, QString());
+    tbClearColorButton_ = new QPushButton(QString::fromUtf8("\xC3\x97"), editorGroup);
+    tbClearColorButton_->setFixedWidth(28);
+    tbClearColorButton_->setToolTip(tr("Reset accent color to default"));
+    colorRow->addWidget(tbColorButton_, 1);
+    colorRow->addWidget(tbClearColorButton_);
+    form->addRow(tr("Accent Color:"), colorRow);
+
+    bodyRow->addWidget(editorGroup, 2);
+    layout->addLayout(bodyRow, 1);
+
+    // Signal connections
+    connect(addTitleBarButton_, &QPushButton::clicked,
+            this, &SettingsDialog::onAddTitleBar);
+    connect(removeTitleBarButton_, &QPushButton::clicked,
+            this, &SettingsDialog::onRemoveTitleBar);
+    connect(moveTitleBarUpButton_, &QPushButton::clicked,
+            this, &SettingsDialog::onMoveTitleBarUp);
+    connect(moveTitleBarDownButton_, &QPushButton::clicked,
+            this, &SettingsDialog::onMoveTitleBarDown);
+    connect(titleBarList_, &QListWidget::currentRowChanged,
+            this, &SettingsDialog::onTitleBarSelectionChanged);
+
+    connect(tbLabelEdit_, &QLineEdit::textChanged,
+            this, &SettingsDialog::onTitleBarEditorChanged);
+    connect(tbVideoPathEdit_, &QLineEdit::textChanged,
+            this, &SettingsDialog::onTitleBarEditorChanged);
+    connect(tbTitleTextEdit_, &QLineEdit::textChanged,
+            this, &SettingsDialog::onTitleBarEditorChanged);
+    connect(tbPositionCombo_, &QComboBox::currentIndexChanged,
+            this, [this](int) { onTitleBarEditorChanged(); });
+    connect(tbLoopCheck_, &QCheckBox::toggled,
+            this, [this](bool) { onTitleBarEditorChanged(); });
+    connect(tbBrowseButton_, &QPushButton::clicked,
+            this, &SettingsDialog::onBrowseTitleBarVideo);
+
+    connect(tbColorButton_, &QPushButton::clicked, this, [this]() {
+        const QString existingHex = tbColorButton_->property(kColorProp).toString();
+        const QColor initial =
+            QColor(existingHex).isValid() ? QColor(existingHex) : QColor("#06b6d4");
+        const QColor chosen =
+            QColorDialog::getColor(initial, this, tr("Select Title Bar Accent Color"));
+        if (chosen.isValid()) {
+            applyColorToButton(tbColorButton_, chosen.name(QColor::HexRgb));
+            onTitleBarEditorChanged();
+        }
+    });
+
+    connect(tbClearColorButton_, &QPushButton::clicked, this, [this]() {
+        applyColorToButton(tbColorButton_, QString());
+        onTitleBarEditorChanged();
+    });
+
+    return tab;
+}
+
 void SettingsDialog::loadFromController() {
     if (controller_) {
         workingConfig_ = controller_->config();
@@ -412,6 +558,26 @@ void SettingsDialog::loadFromController() {
         overlayTable_->selectRow(0);
     }
     updateOverlayButtonsState();
+
+    workingTitleBars_ = workingConfig_.titleBars;
+    {
+        QSignalBlocker listBlocker(titleBarList_);
+        titleBarList_->clear();
+        for (size_t i = 0; i < workingTitleBars_.size(); ++i) {
+            const QString lbl =
+                !workingTitleBars_[i].label.empty()
+                    ? QString::fromStdString(workingTitleBars_[i].label)
+                    : tr("Title Bar %1").arg(static_cast<int>(i) + 1);
+            titleBarList_->addItem(lbl);
+        }
+    }
+    if (titleBarList_->count() > 0) {
+        titleBarList_->setCurrentRow(0);
+        loadTitleBarIntoEditor(0);
+    } else {
+        loadTitleBarIntoEditor(-1);
+    }
+    updateTitleBarButtonsState();
 }
 
 void SettingsDialog::onModeChanged(int) {
@@ -1028,6 +1194,166 @@ void SettingsDialog::updateOverlayButtonsState() {
     moveOverlayDownButton_->setEnabled(hasSelection && row < count - 1);
 }
 
+void SettingsDialog::loadTitleBarIntoEditor(int row) {
+    const bool valid =
+        (row >= 0 && row < static_cast<int>(workingTitleBars_.size()));
+    titleBarEditorHost_->setEnabled(valid);
+
+    QSignalBlocker b1(tbLabelEdit_);
+    QSignalBlocker b2(tbVideoPathEdit_);
+    QSignalBlocker b3(tbTitleTextEdit_);
+    QSignalBlocker b4(tbPositionCombo_);
+    QSignalBlocker b5(tbLoopCheck_);
+
+    if (!valid) {
+        tbLabelEdit_->clear();
+        tbVideoPathEdit_->clear();
+        tbTitleTextEdit_->clear();
+        tbPositionCombo_->setCurrentIndex(0);
+        tbLoopCheck_->setChecked(false);
+        applyColorToButton(tbColorButton_, QString());
+        return;
+    }
+
+    const TitleBarSlot &slot = workingTitleBars_[static_cast<size_t>(row)];
+    tbLabelEdit_->setText(QString::fromStdString(slot.label));
+    tbVideoPathEdit_->setText(QString::fromStdString(slot.videoPath));
+    tbTitleTextEdit_->setText(QString::fromStdString(slot.titleText));
+    const int posIdx = tbPositionCombo_->findData(static_cast<int>(slot.position));
+    tbPositionCombo_->setCurrentIndex(posIdx >= 0 ? posIdx : 0);
+    tbLoopCheck_->setChecked(slot.loop);
+    applyColorToButton(tbColorButton_, QString::fromStdString(slot.accentColor));
+}
+
+void SettingsDialog::onTitleBarSelectionChanged(int row) {
+    loadTitleBarIntoEditor(row);
+    updateTitleBarButtonsState();
+}
+
+void SettingsDialog::onTitleBarEditorChanged() {
+    const int row = titleBarList_->currentRow();
+    if (row < 0 || row >= static_cast<int>(workingTitleBars_.size())) {
+        return;
+    }
+
+    TitleBarSlot &slot = workingTitleBars_[static_cast<size_t>(row)];
+    slot.label = tbLabelEdit_->text().trimmed().toStdString();
+    slot.videoPath = tbVideoPathEdit_->text().trimmed().toStdString();
+    slot.titleText = tbTitleTextEdit_->text().trimmed().toStdString();
+    slot.position =
+        static_cast<TitleBarPosition>(tbPositionCombo_->currentData().toInt());
+    slot.loop = tbLoopCheck_->isChecked();
+    slot.accentColor = tbColorButton_->property(kColorProp).toString().trimmed().toStdString();
+
+    if (auto *item = titleBarList_->item(row)) {
+        item->setText(!slot.label.empty()
+                          ? QString::fromStdString(slot.label)
+                          : tr("Title Bar %1").arg(row + 1));
+    }
+}
+
+void SettingsDialog::onBrowseTitleBarVideo() {
+    const QString startDir = tbVideoPathEdit_->text().trimmed();
+    const QString path = QFileDialog::getOpenFileName(
+        this,
+        tr("Select Title Bar Video"),
+        startDir,
+        tr("Video Files (*.mp4 *.webm *.mov *.mkv *.avi *.gif);;All Files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    tbVideoPathEdit_->setText(path);
+    if (tbLabelEdit_->text().trimmed().isEmpty()) {
+        const QFileInfo fi(path);
+        if (!fi.completeBaseName().isEmpty()) {
+            tbLabelEdit_->setText(fi.completeBaseName());
+        }
+    }
+}
+
+void SettingsDialog::onAddTitleBar() {
+    TitleBarSlot slot;
+    slot.id = generateSlotId("tb_");
+    const int nextNum = static_cast<int>(workingTitleBars_.size()) + 1;
+    slot.label = "Title Bar " + std::to_string(nextNum);
+    slot.position = TitleBarPosition::LowerThird;
+    slot.loop = false;
+
+    workingTitleBars_.push_back(slot);
+    {
+        QSignalBlocker listBlocker(titleBarList_);
+        titleBarList_->addItem(QString::fromStdString(slot.label));
+        titleBarList_->setCurrentRow(titleBarList_->count() - 1);
+    }
+    const int newRow = titleBarList_->currentRow();
+    loadTitleBarIntoEditor(newRow);
+    updateTitleBarButtonsState();
+}
+
+void SettingsDialog::onRemoveTitleBar() {
+    const int row = titleBarList_->currentRow();
+    if (row < 0 || row >= static_cast<int>(workingTitleBars_.size())) {
+        return;
+    }
+    workingTitleBars_.erase(workingTitleBars_.begin() + row);
+    int nextRow = -1;
+    {
+        QSignalBlocker listBlocker(titleBarList_);
+        delete titleBarList_->takeItem(row);
+        const int count = titleBarList_->count();
+        if (count > 0) {
+            nextRow = (row < count) ? row : count - 1;
+            titleBarList_->setCurrentRow(nextRow);
+        }
+    }
+    loadTitleBarIntoEditor(nextRow);
+    updateTitleBarButtonsState();
+}
+
+void SettingsDialog::onMoveTitleBarUp() {
+    const int row = titleBarList_->currentRow();
+    if (row <= 0 || row >= static_cast<int>(workingTitleBars_.size())) {
+        return;
+    }
+    std::swap(workingTitleBars_[static_cast<size_t>(row)],
+              workingTitleBars_[static_cast<size_t>(row - 1)]);
+    {
+        QSignalBlocker listBlocker(titleBarList_);
+        QListWidgetItem *item = titleBarList_->takeItem(row);
+        titleBarList_->insertItem(row - 1, item);
+        titleBarList_->setCurrentRow(row - 1);
+    }
+    loadTitleBarIntoEditor(row - 1);
+    updateTitleBarButtonsState();
+}
+
+void SettingsDialog::onMoveTitleBarDown() {
+    const int row = titleBarList_->currentRow();
+    if (row < 0 || row >= static_cast<int>(workingTitleBars_.size()) - 1) {
+        return;
+    }
+    std::swap(workingTitleBars_[static_cast<size_t>(row)],
+              workingTitleBars_[static_cast<size_t>(row + 1)]);
+    {
+        QSignalBlocker listBlocker(titleBarList_);
+        QListWidgetItem *item = titleBarList_->takeItem(row);
+        titleBarList_->insertItem(row + 1, item);
+        titleBarList_->setCurrentRow(row + 1);
+    }
+    loadTitleBarIntoEditor(row + 1);
+    updateTitleBarButtonsState();
+}
+
+void SettingsDialog::updateTitleBarButtonsState() {
+    const int count = titleBarList_->count();
+    const int row = titleBarList_->currentRow();
+    const bool hasSelection = (row >= 0 && row < count);
+
+    removeTitleBarButton_->setEnabled(hasSelection);
+    moveTitleBarUpButton_->setEnabled(hasSelection && row > 0);
+    moveTitleBarDownButton_->setEnabled(hasSelection && row < count - 1);
+}
+
 void SettingsDialog::onSave() {
     SwitcherConfig updated = workingConfig_;
     updated.mode = static_cast<SwitcherMode>(modeCombo_->currentData().toInt());
@@ -1046,6 +1372,22 @@ void SettingsDialog::onSave() {
     updated.overlays.reserve(static_cast<size_t>(overlayTable_->rowCount()));
     for (int row = 0; row < overlayTable_->rowCount(); ++row) {
         updated.overlays.push_back(readOverlayRow(row));
+    }
+
+    updated.titleBars.clear();
+    updated.titleBars.reserve(workingTitleBars_.size());
+    for (size_t i = 0; i < workingTitleBars_.size(); ++i) {
+        TitleBarSlot slot = workingTitleBars_[i];
+        if (slot.id.empty()) {
+            slot.id = generateSlotId("tb_");
+        }
+        if (slot.label.empty()) {
+            const QFileInfo fi(QString::fromStdString(slot.videoPath));
+            slot.label = !fi.completeBaseName().isEmpty()
+                             ? fi.completeBaseName().toStdString()
+                             : ("Title Bar " + std::to_string(i + 1));
+        }
+        updated.titleBars.push_back(std::move(slot));
     }
 
     if (controller_) {

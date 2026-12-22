@@ -25,6 +25,12 @@ enum class PreviewLayout {
     Multiview = 2
 };
 
+enum class TitleBarPosition {
+    Fullscreen = 0,
+    LowerThird = 1,
+    TopBar = 2
+};
+
 struct CameraSlot {
     std::string id;
     std::string label;
@@ -63,11 +69,36 @@ struct OverlaySlot {
     }
 };
 
+struct TitleBarSlot {
+    std::string id;
+    std::string label;
+    std::string videoPath;
+    std::string titleText;
+    TitleBarPosition position = TitleBarPosition::LowerThird;
+    bool loop = false;
+    std::string accentColor;
+
+    bool operator==(const TitleBarSlot &other) const {
+        return id == other.id &&
+               label == other.label &&
+               videoPath == other.videoPath &&
+               titleText == other.titleText &&
+               position == other.position &&
+               loop == other.loop &&
+               accentColor == other.accentColor;
+    }
+
+    bool operator!=(const TitleBarSlot &other) const {
+        return !(*this == other);
+    }
+};
+
 struct SwitcherConfig {
     SwitcherMode mode = SwitcherMode::Scene;
     std::string targetSceneName; // Used in Source Mode: OBS Scene holding camera sources
     std::vector<CameraSlot> cameras;
     std::vector<OverlaySlot> overlays;
+    std::vector<TitleBarSlot> titleBars;
     std::string transitionName = "Fade";
     int transitionDurationMs = kDefaultTransitionDurationMs;
     bool autoSwapPreviewOnCut = true;
@@ -78,6 +109,7 @@ struct SwitcherConfig {
                targetSceneName == other.targetSceneName &&
                cameras == other.cameras &&
                overlays == other.overlays &&
+               titleBars == other.titleBars &&
                transitionName == other.transitionName &&
                transitionDurationMs == other.transitionDurationMs &&
                autoSwapPreviewOnCut == other.autoSwapPreviewOnCut &&
@@ -94,12 +126,14 @@ struct SwitcherState {
     int previewIndex = -1; // Index into SwitcherConfig::cameras, or -1 if none/unmapped
     bool studioModeEnabled = false;
     std::vector<bool> overlayActive; // Parallel to SwitcherConfig::overlays
+    int activeTitleBarIndex = -1;    // Index into SwitcherConfig::titleBars, or -1 if stopped
 
     bool operator==(const SwitcherState &other) const {
         return programIndex == other.programIndex &&
                previewIndex == other.previewIndex &&
                studioModeEnabled == other.studioModeEnabled &&
-               overlayActive == other.overlayActive;
+               overlayActive == other.overlayActive &&
+               activeTitleBarIndex == other.activeTitleBarIndex;
     }
 
     bool operator!=(const SwitcherState &other) const {

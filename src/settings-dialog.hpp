@@ -12,6 +12,8 @@
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QLineEdit;
+class QListWidget;
 class QPushButton;
 class QTableWidget;
 class QTabWidget;
@@ -42,12 +44,21 @@ private slots:
     void onMoveOverlayUp();
     void onMoveOverlayDown();
 
+    void onAddTitleBar();
+    void onRemoveTitleBar();
+    void onMoveTitleBarUp();
+    void onMoveTitleBarDown();
+    void onTitleBarSelectionChanged(int row);
+    void onTitleBarEditorChanged();
+    void onBrowseTitleBarVideo();
+
     void onSave();
 
 private:
     void setupUi();
     QWidget *createCamerasTab();
     QWidget *createOverlaysTab();
+    QWidget *createTitleBarsTab();
 
     void loadFromController();
     void refreshTargetOptions();
@@ -55,6 +66,8 @@ private:
     void updateModeVisibility();
     void updateRowButtonsState();
     void updateOverlayButtonsState();
+    void updateTitleBarButtonsState();
+    void loadTitleBarIntoEditor(int row);
 
     void appendCameraRow(const CameraSlot &slot);
     CameraSlot readCameraRow(int row) const;
@@ -93,6 +106,23 @@ private:
     QPushButton *removeOverlayButton_ = nullptr;
     QPushButton *moveOverlayUpButton_ = nullptr;
     QPushButton *moveOverlayDownButton_ = nullptr;
+
+    // Title Bar (VDO) tab widgets
+    std::vector<TitleBarSlot> workingTitleBars_;
+    QListWidget *titleBarList_ = nullptr;
+    QPushButton *addTitleBarButton_ = nullptr;
+    QPushButton *removeTitleBarButton_ = nullptr;
+    QPushButton *moveTitleBarUpButton_ = nullptr;
+    QPushButton *moveTitleBarDownButton_ = nullptr;
+    QWidget *titleBarEditorHost_ = nullptr;
+    QLineEdit *tbLabelEdit_ = nullptr;
+    QLineEdit *tbVideoPathEdit_ = nullptr;
+    QPushButton *tbBrowseButton_ = nullptr;
+    QLineEdit *tbTitleTextEdit_ = nullptr;
+    QComboBox *tbPositionCombo_ = nullptr;
+    QCheckBox *tbLoopCheck_ = nullptr;
+    QPushButton *tbColorButton_ = nullptr;
+    QPushButton *tbClearColorButton_ = nullptr;
 
     // Dialog footer buttons
     QPushButton *saveButton_ = nullptr;

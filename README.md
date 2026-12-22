@@ -12,6 +12,7 @@ A native C/C++ OBS Studio plugin (`.dll`) providing an ATEM-inspired **Camera Sw
 - **Program (PGM) & Preview (PVW) Buses**: แถบปุ่มกล้องพร้อมไฟ Tally สีแดง (On-Air / PGM) และสีเขียว (Queued / PVW)
 - **CUT, AUTO & T-Bar Fader**: ปุ่มตัดภาพทันที (`CUT`), ปุ่มสลับภาพพร้อมเอฟเฟกต์ (`AUTO`) ที่เลือกชนิด Transition และตั้งเวลา (ms) ได้, และ **T-Bar (Manual Transition Fader)** สำหรับลากสลับภาพด้วยมือ (ใน Scene Mode + Studio Mode จะควบคุม OBS T-Bar แบบสด `0–1023` ส่วนโหมดอื่นจะสั่ง AUTO เมื่อลากสุดปลายทาง)
 - **DSK / Overlays Quick Toggle**: แถบปุ่มเปิด/ปิดกราฟิกทับภาพ (Logo, Lower Third, Bug) แบบรวดเร็วพร้อมไฟสถานะสีส้ม (`ON`) และปุ่ม `CLEAR ALL` ปิดทุก Overlay ในคลิกเดียว
+- **Title Bar (VDO)**: เลือกไฟล์วิดีโอในเครื่อง (`.mp4`, `.webm`, `.mov`, `.mkv`, `.avi`, `.gif`) มาเล่นทับบนจอ OBS ได้ทันที รองรับทั้งโหมด **Play Once & Auto-Hide** (จบแล้วซ่อนอัตโนมัติ) และ **Loop**, เลือกตำแหน่ง **Lower Third / Fullscreen / Top Bar**, พร้อมใส่ข้อความพาดหัว (**Title Text**) ทับบนวิดีโอได้ (รองรับภาษาไทยและอังกฤษ UTF-8)
 - **Scene Mode**: ผูกแต่ละปุ่มกล้องเข้ากับ OBS Scene รองรับ Studio Mode และซิงก์สถานะกับ OBS อัตโนมัติ
 - **Source Mode**: สลับเปิด/ปิดกล้องหลายตัวภายใน Scene เดียวแบบ Atomic (เปิดกล้องเป้าหมายและซ่อนกล้องอื่นในกลุ่มพร้อมกัน) รองรับ Show/Hide Transition และ Software Preview
 - **Settings Dialog & Auto-Save**: เพิ่ม/ลบ/เรียงลำดับช่องกล้อง ตั้งชื่อ สีปุ่ม และบันทึกค่าลง `config.json` อัตโนมัติ
@@ -35,8 +36,8 @@ obs-camera-switcher/
 │   ├── switcher-state-machine.hpp/.cpp  # Pure C++17 switching state machine
 │   ├── switcher-controller.hpp/.cpp     # OBS frontend API & Qt thread-safe bridge
 │   ├── obs-preview-widget.hpp/.cpp      # Native obs_display_t live video preview widget
-│   ├── switcher-dock.hpp/.cpp           # Qt6 Custom Dock UI (Previews/PGM/PVW/CUT/AUTO/T-Bar/DSK)
-│   └── settings-dialog.hpp/.cpp         # Qt6 Tabbed Settings Dialog (Cameras & DSK/Overlays)
+│   ├── switcher-dock.hpp/.cpp           # Qt6 Custom Dock UI (Previews/PGM/PVW/CUT/AUTO/T-Bar/DSK/Title Bar VDO)
+│   └── settings-dialog.hpp/.cpp         # Qt6 Tabbed Settings Dialog (Cameras, DSK/Overlays & Title Bar VDO)
 └── tests/
     └── test_switcher_state_machine.cpp  # Standalone C++17 unit tests
 ```
@@ -138,8 +139,10 @@ Copy-Item "data\locale\en-US.ini" "C:\Program Files\obs-studio\data\obs-plugins\
      - **Scene Mode**: ตั้งชื่อกล้อง (เช่น `Cam 1 - Wide`) แล้วเลือก OBS Scene ที่ต้องการ
      - **Source Mode**: เลือก **Target Scene** ที่มีกล้องทั้งหมดอยู่ แล้วผูกแต่ละปุ่มเข้ากับชื่อ Source ของกล้องแต่ละตัวใน Scene นั้น
    - **Tab: DSK / Overlays**: เพิ่มปุ่ม Overlay (เช่น `Logo`, `Lower Third`) โดยเลือก Scene เป้าหมาย (หรือเลือก `(Active / Target Scene)` เพื่ออ้างอิง Scene ที่ออกอากาศอยู่) และชื่อ Source
+   - **Tab: Title Bar (VDO)**: เพิ่ม/แก้ไขรายการวิดีโอ Title Bar เลือกไฟล์ `.mp4`/`.webm`/`.mov`, ใส่ข้อความพาดหัว (Optional Title Text), เลือกตำแหน่ง (`Lower Third`, `Fullscreen`, `Top Bar`), และตั้งค่า `Loop` หรือปล่อยว่างเพื่อให้ซ่อนอัตโนมัติเมื่อเล่นจบ
 4. การควบคุม:
    - คลิกปุ่มในแถว **PVW (Preview)** เพื่อเตรียมกล้องถัดไป (ไฟเขียว)
    - กด **CUT** เพื่อตัดภาพขึ้น **PGM (Program)** ทันที, กด **AUTO** เพื่อสลับภาพด้วย Transition และระยะเวลา (ms) ที่เลือกไว้, หรือลาก **T-Bar** เพื่อค่อยๆ ผสมภาพด้วยมือ (ใน Studio Mode)
    - คลิกปุ่มในแถว **PGM (Program)** เพื่อตัดกล้องนั้นออกอากาศทันที (ไฟแดง)
    - คลิกปุ่มในแถบ **DSK / OVERLAYS** เพื่อเปิด/ปิดกราฟิกทับภาพได้ตลอดเวลา หรือกด **CLEAR ALL** เพื่อปิดทั้งหมดทันที
+   - กด **+ Add VDO** ในแถบ **TITLE BAR (VDO)** เพื่อเพิ่มไฟล์วิดีโอในคลิกเดียว คลิกปุ่มวิดีโอเพื่อเล่นทับจอ (ไฟสีฟ้า `PLAYING`) หรือกด **STOP** เพื่อหยุดและซ่อนทันที

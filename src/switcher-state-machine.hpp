@@ -40,6 +40,13 @@ public:
     bool setOverlayActive(int index, bool active);
     bool clearAllOverlaysState();
 
+    // Title Bar (VDO) slot management (preserves/adjusts activeTitleBarIndex safely)
+    void addTitleBar(const TitleBarSlot &slot);
+    bool removeTitleBar(int index);
+    bool updateTitleBar(int index, const TitleBarSlot &slot);
+    bool moveTitleBar(int fromIndex, int toIndex);
+    bool setActiveTitleBar(int index);
+
     // Operator actions
     SwitchAction selectPreview(int index);
     SwitchAction cutToProgram(int index);
@@ -55,6 +62,7 @@ public:
     // Helpers
     bool isValidCameraIndex(int index) const;
     bool isValidOverlayIndex(int index) const;
+    bool isValidTitleBarIndex(int index) const;
     int findCameraByTarget(const std::string &targetName) const;
     static int clampDurationMs(int durationMs);
 

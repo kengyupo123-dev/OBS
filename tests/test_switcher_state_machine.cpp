@@ -631,6 +631,85 @@ void testOverlaySlotManagementAndActiveState()
     CHECK(cmpA != cmpB);
 }
 
+// ============================================================================
+// Title Bar (VDO) Management Tests
+// ============================================================================
+
+void testTitleBarSlotManagementAndActiveTracking()
+{
+    SwitcherConfig cfg = makeSceneConfig();
+    cfg.titleBars = {
+        {"tb-1", "Intro Bumper", "C:/videos/intro.mp4", "Welcome!", TitleBarPosition::Fullscreen, false, "#06B6D4"},
+        {"tb-2", "Breaking News", "C:/videos/l3.webm", "Live Update", TitleBarPosition::LowerThird, true, ""},
+    };
+
+    SwitcherStateMachine sm(cfg);
+    CHECK_EQ(sm.config().titleBars.size(), static_cast<size_t>(2));
+    CHECK_EQ(sm.state().activeTitleBarIndex, -1);
+    CHECK(sm.isValidTitleBarIndex(0));
+    CHECK(sm.isValidTitleBarIndex(1));
+    CHECK(!sm.isValidTitleBarIndex(-1));
+    CHECK(!sm.isValidTitleBarIndex(2));
+
+    // Set active title bar
+    CHECK(sm.setActiveTitleBar(1));
+    CHECK(!sm.setActiveTitleBar(1));  // idempotent
+    CHECK(!sm.setActiveTitleBar(5));  // invalid
+    CHECK_EQ(sm.state().activeTitleBarIndex, 1);
+
+    // Add title bar
+    sm.addTitleBar({"tb-3", "Top Ticker", "C:/videos/top.mov", "", TitleBarPosition::TopBar, true, "#10B981"});
+    CHECK_EQ(sm.config().titleBars.size(), static_cast<size_t>(3));
+
+    // Update title bar
+    CHECK(sm.updateTitleBar(2, {"tb-3", "Top Banner", "C:/videos/top2.mov", "Breaking", TitleBarPosition::TopBar, false, "#3B82F6"}));
+    CHECK_EQ(sm.config().titleBars[2].label, std::string("Top Banner"));
+    CHECK_EQ(sm.config().titleBars[2].position, TitleBarPosition::TopBar);
+    CHECK(!sm.updateTitleBar(-1, {}));
+    CHECK(!sm.updateTitleBar(3, {}));
+
+    // Move active title bar (1 -> 2) -> activeTitleBarIndex follows to 2
+    CHECK(sm.moveTitleBar(1, 2));
+    CHECK_EQ(sm.config().titleBars[2].id, std::string("tb-2"));
+    CHECK_EQ(sm.state().activeTitleBarIndex, 2);
+
+    // Move slot 2 backward to 0 -> activeTitleBarIndex follows to 0
+    CHECK(sm.moveTitleBar(2, 0));
+    CHECK_EQ(sm.config().titleBars[0].id, std::string("tb-2"));
+    CHECK_EQ(sm.state().activeTitleBarIndex, 0);
+    CHECK(sm.moveTitleBar(0, 0)); // no-op
+    CHECK(!sm.moveTitleBar(-1, 0));
+    CHECK(!sm.moveTitleBar(0, 3));
+
+    // Remove slot after active (index 2) -> active stays 0
+    CHECK(sm.removeTitleBar(2));
+    CHECK_EQ(sm.state().activeTitleBarIndex, 0);
+
+    // Remove active slot (index 0) -> active resets to -1
+    CHECK(sm.removeTitleBar(0));
+    CHECK_EQ(sm.state().activeTitleBarIndex, -1);
+    CHECK(!sm.removeTitleBar(-1));
+    CHECK(!sm.removeTitleBar(1));
+
+    // setActiveTitleBar(-1) when already -1 returns false
+    CHECK(!sm.setActiveTitleBar(-1));
+
+    // setConfig shrinking titleBars clamps out-of-range activeTitleBarIndex to -1
+    sm.setActiveTitleBar(0);
+    CHECK_EQ(sm.state().activeTitleBarIndex, 0);
+    SwitcherConfig emptyTb = sm.config();
+    emptyTb.titleBars.clear();
+    sm.setConfig(emptyTb);
+    CHECK_EQ(sm.state().activeTitleBarIndex, -1);
+
+    // SwitcherConfig::operator== includes titleBars
+    SwitcherConfig cmpA = cfg;
+    SwitcherConfig cmpB = cfg;
+    CHECK(cmpA == cmpB);
+    cmpB.titleBars[0].position = TitleBarPosition::TopBar;
+    CHECK(cmpA != cmpB);
+}
+
 } // namespace
 
 int main()
@@ -649,6 +728,7 @@ int main()
     RUN_TEST(testCameraSlotMoveReorderingTracksIndices);
     RUN_TEST(testConfigDurationClampingAndModeSwitch);
     RUN_TEST(testOverlaySlotManagementAndActiveState);
+    RUN_TEST(testTitleBarSlotManagementAndActiveTracking);
 
     std::cout << "\nSummary: " << (g_testsRun - g_testsFailed) << "/" << g_testsRun
               << " test suites passed.\n";

@@ -32,6 +32,9 @@ void SwitcherStateMachine::setConfig(const SwitcherConfig &config)
     }
 
     state_.overlayActive.assign(config_.overlays.size(), false);
+    if (!isValidTitleBarIndex(state_.activeTitleBarIndex)) {
+        state_.activeTitleBarIndex = -1;
+    }
 }
 
 void SwitcherStateMachine::setMode(SwitcherMode mode)
@@ -226,6 +229,72 @@ bool SwitcherStateMachine::clearAllOverlaysState()
     return changed;
 }
 
+void SwitcherStateMachine::addTitleBar(const TitleBarSlot &slot)
+{
+    config_.titleBars.push_back(slot);
+}
+
+bool SwitcherStateMachine::removeTitleBar(int index)
+{
+    if (!isValidTitleBarIndex(index)) {
+        return false;
+    }
+    config_.titleBars.erase(config_.titleBars.begin() + index);
+    if (state_.activeTitleBarIndex == index) {
+        state_.activeTitleBarIndex = -1;
+    } else if (state_.activeTitleBarIndex > index) {
+        --state_.activeTitleBarIndex;
+    }
+    return true;
+}
+
+bool SwitcherStateMachine::updateTitleBar(int index, const TitleBarSlot &slot)
+{
+    if (!isValidTitleBarIndex(index)) {
+        return false;
+    }
+    config_.titleBars[static_cast<size_t>(index)] = slot;
+    return true;
+}
+
+bool SwitcherStateMachine::moveTitleBar(int fromIndex, int toIndex)
+{
+    if (!isValidTitleBarIndex(fromIndex) || !isValidTitleBarIndex(toIndex)) {
+        return false;
+    }
+    if (fromIndex == toIndex) {
+        return true;
+    }
+
+    TitleBarSlot moved = std::move(config_.titleBars[static_cast<size_t>(fromIndex)]);
+    config_.titleBars.erase(config_.titleBars.begin() + fromIndex);
+    config_.titleBars.insert(config_.titleBars.begin() + toIndex, std::move(moved));
+
+    int &idx = state_.activeTitleBarIndex;
+    if (idx >= 0) {
+        if (idx == fromIndex) {
+            idx = toIndex;
+        } else if (fromIndex < toIndex && idx > fromIndex && idx <= toIndex) {
+            --idx;
+        } else if (toIndex < fromIndex && idx >= toIndex && idx < fromIndex) {
+            ++idx;
+        }
+    }
+    return true;
+}
+
+bool SwitcherStateMachine::setActiveTitleBar(int index)
+{
+    if (index != -1 && !isValidTitleBarIndex(index)) {
+        return false;
+    }
+    if (state_.activeTitleBarIndex == index) {
+        return false;
+    }
+    state_.activeTitleBarIndex = index;
+    return true;
+}
+
 SwitchAction SwitcherStateMachine::selectPreview(int index)
 {
     if (!isValidCameraIndex(index)) {
@@ -418,6 +487,11 @@ bool SwitcherStateMachine::isValidCameraIndex(int index) const
 bool SwitcherStateMachine::isValidOverlayIndex(int index) const
 {
     return index >= 0 && static_cast<size_t>(index) < config_.overlays.size();
+}
+
+bool SwitcherStateMachine::isValidTitleBarIndex(int index) const
+{
+    return index >= 0 && static_cast<size_t>(index) < config_.titleBars.size();
 }
 
 int SwitcherStateMachine::findCameraByTarget(const std::string &targetName) const

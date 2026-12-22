@@ -5,6 +5,8 @@
 
 #include <QColor>
 #include <QComboBox>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -18,6 +20,7 @@
 #include <QSizePolicy>
 #include <QSlider>
 #include <QSpinBox>
+#include <QUuid>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -82,6 +85,15 @@ QString buildDockStylesheet() {
         "}"
         "QLabel#BusBadgeDsk {"
         "  background-color: #b45309;"
+        "  color: #ffffff;"
+        "  border-radius: 4px;"
+        "  padding: 2px 8px;"
+        "  font-weight: 800;"
+        "  font-size: 11px;"
+        "  letter-spacing: 1px;"
+        "}"
+        "QLabel#BusBadgeTitleBar {"
+        "  background-color: #0e7490;"
         "  color: #ffffff;"
         "  border-radius: 4px;"
         "  padding: 2px 8px;"
@@ -486,6 +498,49 @@ void SwitcherDock::setupUi() {
     dskVBox->addWidget(dskGridContainer_);
 
     busesLayout->addWidget(dskSection_);
+
+    // Title Bar (VDO) Playback Section
+    titleBarSection_ = new QFrame(busesHost);
+    titleBarSection_->setObjectName(QStringLiteral("BusSection"));
+    auto *tbVBox = new QVBoxLayout(titleBarSection_);
+    tbVBox->setContentsMargins(8, 6, 8, 8);
+    tbVBox->setSpacing(6);
+
+    auto *tbHeader = new QHBoxLayout();
+    tbHeader->setSpacing(6);
+    auto *tbBadge = new QLabel(tr("TITLE BAR (VDO)"), titleBarSection_);
+    tbBadge->setObjectName(QStringLiteral("BusBadgeTitleBar"));
+
+    titleBarAddButton_ = new QPushButton(tr("+ Add VDO"), titleBarSection_);
+    titleBarAddButton_->setObjectName(QStringLiteral("ClearAllDskButton"));
+    titleBarAddButton_->setCursor(Qt::PointingHandCursor);
+    titleBarAddButton_->setToolTip(
+        tr("Pick a local video file (.mp4/.webm/.mov) to add as a Title Bar"));
+
+    titleBarStopButton_ = new QPushButton(tr("STOP"), titleBarSection_);
+    titleBarStopButton_->setObjectName(QStringLiteral("ClearAllDskButton"));
+    titleBarStopButton_->setCursor(Qt::PointingHandCursor);
+    titleBarStopButton_->setToolTip(tr("Stop and hide the currently playing Title Bar video"));
+
+    tbHeader->addWidget(tbBadge);
+    tbHeader->addStretch(1);
+    tbHeader->addWidget(titleBarAddButton_);
+    tbHeader->addWidget(titleBarStopButton_);
+    tbVBox->addLayout(tbHeader);
+
+    titleBarEmptyLabel_ = new QLabel(
+        tr("No Title Bar videos — click \"+ Add VDO\" or Settings -> Title Bar (VDO)"),
+        titleBarSection_);
+    titleBarEmptyLabel_->setObjectName(QStringLiteral("DskEmptyLabel"));
+    tbVBox->addWidget(titleBarEmptyLabel_);
+
+    titleBarGridContainer_ = new QWidget(titleBarSection_);
+    titleBarGridLayout_ = new QGridLayout(titleBarGridContainer_);
+    titleBarGridLayout_->setContentsMargins(0, 0, 0, 0);
+    titleBarGridLayout_->setSpacing(6);
+    tbVBox->addWidget(titleBarGridContainer_);
+
+    busesLayout->addWidget(titleBarSection_);
     busesLayout->addStretch(1);
 
     scrollArea->setWidget(busesHost);
@@ -594,6 +649,13 @@ void SwitcherDock::setupUi() {
             controller_->clearAllOverlays();
         }
     });
+    connect(titleBarAddButton_, &QPushButton::clicked,
+            this, &SwitcherDock::onQuickAddTitleBar);
+    connect(titleBarStopButton_, &QPushButton::clicked, this, [this]() {
+        if (controller_) {
+            controller_->stopTitleBar();
+        }
+    });
 
     connect(cutButton_, &QPushButton::clicked, this, [this]() {
         if (controller_) {
@@ -692,6 +754,7 @@ void SwitcherDock::resizeEvent(QResizeEvent *event) {
         currentColumns_ = cols;
         reflowBusGrids(currentColumns_);
         reflowDskGrid(currentColumns_);
+        reflowTitleBarGrid(currentColumns_);
     }
     const int mvCols = computeMultiviewColumnCount(availWidth);
     if (mvCols != currentMultiviewColumns_) {
@@ -722,6 +785,7 @@ void SwitcherDock::refreshAllFromController() {
     updateTransitionControls();
     rebuildCameraBuses();
     rebuildDskButtons();
+    rebuildTitleBarButtons();
     rebuildMultiviewCards();
     updatePreviewLayoutVisibility();
     updateStudioModeBadge(controller_ ? controller_->isStudioModeEnabled() : false);
@@ -729,6 +793,7 @@ void SwitcherDock::refreshAllFromController() {
     updatePreviewSources();
     updateTallyHighlights();
     updateDskHighlights();
+    updateTitleBarHighlights();
 }
 
 void SwitcherDock::onStateChanged(const SwitcherState &state) {
@@ -740,6 +805,7 @@ void SwitcherDock::onStateChanged(const SwitcherState &state) {
     updatePreviewSources();
     updateTallyHighlights();
     updateDskHighlights();
+    updateTitleBarHighlights();
 }
 
 void SwitcherDock::onConfigChanged(const SwitcherConfig &) {
@@ -750,12 +816,14 @@ void SwitcherDock::onConfigChanged(const SwitcherConfig &) {
     updateTransitionControls();
     rebuildCameraBuses();
     rebuildDskButtons();
+    rebuildTitleBarButtons();
     rebuildMultiviewCards();
     updatePreviewLayoutVisibility();
     updateTBarTooltip();
     updatePreviewSources();
     updateTallyHighlights();
     updateDskHighlights();
+    updateTitleBarHighlights();
 }
 
 void SwitcherDock::onObsListsChanged() {
@@ -1359,6 +1427,80 @@ void SwitcherDock::rebuildDskButtons() {
     reflowDskGrid(currentColumns_);
 }
 
+void SwitcherDock::rebuildTitleBarButtons() {
+    for (QPushButton *btn : titleBarButtons_) {
+        titleBarGridLayout_->removeWidget(btn);
+        btn->hide();
+        btn->deleteLater();
+    }
+    titleBarButtons_.clear();
+
+    if (!controller_) {
+        titleBarEmptyLabel_->setVisible(true);
+        titleBarGridContainer_->setVisible(false);
+        return;
+    }
+
+    const auto &titleBars = controller_->config().titleBars;
+    const bool isEmpty = titleBars.empty();
+    titleBarEmptyLabel_->setVisible(isEmpty);
+    titleBarGridContainer_->setVisible(!isEmpty);
+
+    if (isEmpty) {
+        return;
+    }
+
+    auto positionText = [this](TitleBarPosition pos) -> QString {
+        switch (pos) {
+        case TitleBarPosition::Fullscreen:
+            return tr("Fullscreen");
+        case TitleBarPosition::TopBar:
+            return tr("Top Bar");
+        case TitleBarPosition::LowerThird:
+        default:
+            return tr("Lower Third");
+        }
+    };
+
+    titleBarButtons_.reserve(titleBars.size());
+    for (size_t i = 0; i < titleBars.size(); ++i) {
+        const int idx = static_cast<int>(i);
+        const TitleBarSlot &slot = titleBars[i];
+        const QString displayLabel =
+            !slot.label.empty()
+                ? QString::fromStdString(slot.label)
+                : tr("VDO %1").arg(idx + 1);
+        const QFileInfo fi(QString::fromStdString(slot.videoPath));
+        const QString fileName = fi.fileName().isEmpty() ? tr("no file") : fi.fileName();
+        const QString playbackMode = slot.loop ? tr("Loop") : tr("Play Once (Auto-Hide)");
+
+        QString tip = tr("%1\nFile: %2\nPosition: %3 | Mode: %4")
+                          .arg(displayLabel,
+                               fileName,
+                               positionText(slot.position),
+                               playbackMode);
+        if (!slot.titleText.empty()) {
+            tip += tr("\nTitle: %1").arg(QString::fromStdString(slot.titleText));
+        }
+
+        auto *tbBtn = new QPushButton(displayLabel, titleBarGridContainer_);
+        tbBtn->setCheckable(true);
+        tbBtn->setCursor(Qt::PointingHandCursor);
+        tbBtn->setMinimumHeight(34);
+        tbBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        tbBtn->setToolTip(tip);
+        connect(tbBtn, &QPushButton::clicked, this, [this, idx]() {
+            if (controller_) {
+                controller_->triggerTitleBar(idx);
+            }
+        });
+        titleBarButtons_.push_back(tbBtn);
+    }
+
+    currentColumns_ = computeColumnCount(width() - 36);
+    reflowTitleBarGrid(currentColumns_);
+}
+
 void SwitcherDock::reflowBusGrids(int columns) {
     const int cols = std::max(1, columns);
 
@@ -1386,6 +1528,18 @@ void SwitcherDock::reflowDskGrid(int columns) {
         const int row = static_cast<int>(i) / cols;
         const int col = static_cast<int>(i) % cols;
         dskGridLayout_->addWidget(dskButtons_[i], row, col);
+    }
+}
+
+void SwitcherDock::reflowTitleBarGrid(int columns) {
+    const int cols = std::max(1, columns);
+    for (QPushButton *btn : titleBarButtons_) {
+        titleBarGridLayout_->removeWidget(btn);
+    }
+    for (size_t i = 0; i < titleBarButtons_.size(); ++i) {
+        const int row = static_cast<int>(i) / cols;
+        const int col = static_cast<int>(i) % cols;
+        titleBarGridLayout_->addWidget(titleBarButtons_[i], row, col);
     }
 }
 
@@ -1498,6 +1652,126 @@ QString SwitcherDock::buildDskButtonStyle(const OverlaySlot &slot,
         "  %1"
         "}")
         .arg(accentRule);
+}
+
+QString SwitcherDock::buildTitleBarButtonStyle(const TitleBarSlot &slot,
+                                               bool isPlaying) const {
+    const QColor accent(QString::fromStdString(slot.accentColor));
+    if (isPlaying) {
+        const QString borderCol =
+            accent.isValid() ? accent.name(QColor::HexRgb) : QStringLiteral("#22d3ee");
+        return QStringLiteral(
+            "QPushButton {"
+            "  background-color: #0891b2;"
+            "  color: #ffffff;"
+            "  border: 2px solid %1;"
+            "  border-radius: 5px;"
+            "  padding: 5px 8px;"
+            "  font-weight: 800;"
+            "  font-size: 11px;"
+            "}"
+            "QPushButton:hover {"
+            "  background-color: #06b6d4;"
+            "}")
+            .arg(borderCol);
+    }
+
+    const QString accentRule =
+        accent.isValid()
+            ? QStringLiteral("border-top: 3px solid %1;")
+                  .arg(accent.name(QColor::HexRgb))
+            : QString();
+
+    return QStringLiteral(
+        "QPushButton {"
+        "  background-color: #282c35;"
+        "  color: #cbd2de;"
+        "  border: 1px solid #3c4351;"
+        "  %1"
+        "  border-radius: 5px;"
+        "  padding: 5px 8px;"
+        "  font-weight: 600;"
+        "  font-size: 11px;"
+        "}"
+        "QPushButton:hover {"
+        "  background-color: #343a46;"
+        "  border-color: #5a6478;"
+        "  %1"
+        "}")
+        .arg(accentRule);
+}
+
+void SwitcherDock::updateTitleBarHighlights() {
+    if (!controller_) {
+        return;
+    }
+
+    const auto &titleBars = controller_->config().titleBars;
+    const int activeIdx = controller_->state().activeTitleBarIndex;
+    const bool anyPlaying = (activeIdx >= 0 && activeIdx < static_cast<int>(titleBars.size()));
+
+    for (size_t i = 0; i < titleBars.size() && i < titleBarButtons_.size(); ++i) {
+        const bool isPlaying = (static_cast<int>(i) == activeIdx);
+        const QString baseLabel =
+            !titleBars[i].label.empty()
+                ? QString::fromStdString(titleBars[i].label)
+                : tr("VDO %1").arg(static_cast<int>(i) + 1);
+
+        QSignalBlocker blocker(titleBarButtons_[i]);
+        titleBarButtons_[i]->setChecked(isPlaying);
+        titleBarButtons_[i]->setText(
+            isPlaying ? (baseLabel + QStringLiteral("  PLAYING")) : baseLabel);
+        titleBarButtons_[i]->setStyleSheet(
+            buildTitleBarButtonStyle(titleBars[i], isPlaying));
+    }
+
+    if (titleBarStopButton_) {
+        titleBarStopButton_->setEnabled(anyPlaying);
+        if (anyPlaying) {
+            titleBarStopButton_->setStyleSheet(QStringLiteral(
+                "QPushButton {"
+                "  background-color: #b91c1c;"
+                "  color: #ffffff;"
+                "  border: 1px solid #ef4444;"
+                "  border-radius: 4px;"
+                "  padding: 3px 9px;"
+                "  font-weight: 700;"
+                "  font-size: 11px;"
+                "}"
+                "QPushButton:hover {"
+                "  background-color: #dc2626;"
+                "}"));
+        } else {
+            titleBarStopButton_->setStyleSheet(QString());
+        }
+    }
+}
+
+void SwitcherDock::onQuickAddTitleBar() {
+    if (!controller_) {
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(
+        this,
+        tr("Select Title Bar Video"),
+        QString(),
+        tr("Video Files (*.mp4 *.webm *.mov *.mkv *.avi *.gif);;All Files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+
+    const QFileInfo fi(path);
+    TitleBarSlot slot;
+    slot.id = "tb_" +
+              QUuid::createUuid().toString(QUuid::WithoutBraces).left(8).toStdString();
+    slot.label = fi.completeBaseName().isEmpty()
+                     ? "Title Bar"
+                     : fi.completeBaseName().toStdString();
+    slot.videoPath = path.toStdString();
+    slot.position = TitleBarPosition::LowerThird;
+    slot.loop = false;
+
+    controller_->quickAddTitleBar(slot);
 }
 
 void SwitcherDock::updateDskHighlights() {
